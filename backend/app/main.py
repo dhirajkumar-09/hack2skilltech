@@ -224,4 +224,4 @@ if FRONTEND_DIST.exists():
             candidate = (DIST_ROOT / full_path).resolve()
             if candidate.is_relative_to(DIST_ROOT) and candidate.is_file():
                 return FileResponse(str(candidate))
-        return FileResponse(str(DIST_ROOT / "index.html"))
+        return FileResponse(str(DIST_ROOT / "index.html"), headers={"Cache-Control": "no-store"})

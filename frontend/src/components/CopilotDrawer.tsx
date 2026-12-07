@@ -1,10 +1,11 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { X, Bot, Send, Sparkles, ArrowUpRight } from 'lucide-react';
 import { api } from '../api/client';
-import type { NavTab } from '../types/supply';
+import type { AIStatus, NavTab } from '../types/supply';
 
 interface CopilotDrawerProps {
   open: boolean;
+  aiStatus: AIStatus | null;
   onClose: () => void;
   onNavigate: (tab: NavTab) => void;
 }
@@ -48,25 +49,34 @@ function renderSafeInline(line: string): React.ReactNode[] {
   });
 }
 
-export const CopilotDrawer: React.FC<CopilotDrawerProps> = ({ open, onClose, onNavigate }) => {
+export const CopilotDrawer: React.FC<CopilotDrawerProps> = ({ open, aiStatus, onClose, onNavigate }) => {
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
+  const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([
     {
       role: 'assistant',
-      text: 'Hello! I am the **MedSupply AI Decision Copilot**, connected directly to your live inventory batches, FEFO expiry projections, and route constraints. Ask me about any facility, medicine, shortage risk, or transfer plan.',
+      text: 'Hello! I am the **MedSupply AI Decision Copilot**, connected directly to your live inventory batches, FEFO expiry projections, and route constraints. Ask me about any facility (`Facility A`–`E`), medicine (`Medicine X`/`Y`/`Z` or generic name), shortage risk, or transfer plan.',
       highlights: ['Live Engine Grounded', '24 Medicines Tracked'],
     },
   ]);
 
   useEffect(() => {
     if (!open) return;
+    inputRef.current?.focus();
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [open, onClose]);
+
+  useEffect(() => {
+    if (open) {
+      messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    }
+  }, [open, messages, loading]);
 
   if (!open) return null;
 
@@ -132,17 +142,35 @@ export const CopilotDrawer: React.FC<CopilotDrawerProps> = ({ open, onClose, onN
         </div>
 
         {/* Preset Quick Chips */}
-        <div className="px-4 py-2.5 border-b border-slate-800/80 flex flex-wrap gap-1.5 bg-slate-950/40">
-          {PRESET_PROMPTS.map((q) => (
-            <button
-              key={q}
-              type="button"
-              onClick={() => sendQuery(q)}
-              className="text-[11px] px-2.5 py-1 rounded-full bg-slate-900 hover:bg-sky-500/20 border border-slate-700 hover:border-sky-400/40 text-sky-200 transition cursor-pointer"
-            >
-              {q}
-            </button>
-          ))}
+        <div className="px-4 py-2.5 border-b border-slate-800/80 space-y-2 bg-slate-950/40">
+          {aiStatus && !aiStatus.connected && (
+            <div className="rounded-lg bg-amber-950/40 border border-amber-500/35 px-2.5 py-1.5 text-[10.5px] text-amber-200 flex items-center justify-between gap-2">
+              <span className="truncate">Gemini API offline (suspended key) · Using Local AI Engine</span>
+              <button
+                type="button"
+                onClick={() => {
+                  onNavigate('settings');
+                  onClose();
+                }}
+                className="shrink-0 font-semibold text-amber-300 hover:text-white underline cursor-pointer"
+              >
+                Fix Key
+              </button>
+            </div>
+          )}
+          <div className="flex flex-wrap gap-1.5">
+            {PRESET_PROMPTS.map((q) => (
+              <button
+                key={q}
+                type="button"
+                disabled={loading}
+                onClick={() => sendQuery(q)}
+                className="text-[11px] px-2.5 py-1 rounded-full bg-slate-900 hover:bg-sky-500/20 border border-slate-700 hover:border-sky-400/40 text-sky-200 transition cursor-pointer disabled:opacity-50"
+              >
+                {q}
+              </button>
+            ))}
+          </div>
         </div>
 
         {/* Messages */}
@@ -218,6 +246,7 @@ export const CopilotDrawer: React.FC<CopilotDrawerProps> = ({ open, onClose, onN
             </div>
           ))}
           {loading && <div className="text-xs text-sky-300 animate-pulse">Analyzing supply network...</div>}
+          <div ref={messagesEndRef} />
         </div>
 
         {/* Input */}
@@ -229,6 +258,7 @@ export const CopilotDrawer: React.FC<CopilotDrawerProps> = ({ open, onClose, onN
           className="p-3 border-t border-sky-400/15 bg-slate-900/60 flex items-center gap-2"
         >
           <input
+            ref={inputRef}
             type="text"
             value={input}
             maxLength={500}

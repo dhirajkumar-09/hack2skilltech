@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import time
 from pathlib import Path
 from typing import Any
 
@@ -11,6 +12,8 @@ import httpx
 
 ENV_PATH = Path(__file__).resolve().parent.parent / ".env"
 DEFAULT_MODEL = "gemini-2.5-flash"
+# Cache permanent 401/403 rejections briefly per key so chat replies remain instant
+_AUTH_FAILURE_CACHE: dict[str, tuple[float, str]] = {}
 
 
 def load_local_env(env_path: Path = ENV_PATH) -> None:
@@ -50,6 +53,7 @@ def save_gemini_key(api_key: str, model: str | None = None, env_path: Path = ENV
     clean_model = (model or os.environ.get("GEMINI_MODEL") or DEFAULT_MODEL).strip()
     os.environ["GEMINI_API_KEY"] = clean_key
     os.environ["GEMINI_MODEL"] = clean_model
+    _AUTH_FAILURE_CACHE.pop(clean_key, None)
     env_path.write_text(
         f"GEMINI_API_KEY={clean_key}\nGEMINI_MODEL={clean_model}\n",
         encoding="utf-8",
@@ -60,6 +64,8 @@ def save_gemini_key(api_key: str, model: str | None = None, env_path: Path = ENV
 def test_gemini_connection() -> dict[str, Any]:
     """Verify whether the configured Gemini API key can complete a minimal request."""
     key, model = get_gemini_config()
+    if key:
+        _AUTH_FAILURE_CACHE.pop(key, None)
     if not key or key == "your_gemini_api_key_here":
         return {
             "configured": False,
@@ -123,6 +129,10 @@ def query_gemini_with_context(question: str, network_context: str) -> tuple[str 
     if not key or key == "your_gemini_api_key_here":
         return None, {"engine_source": "local_engine", "model": model, "fallback_reason": "not_configured"}
 
+    cached = _AUTH_FAILURE_CACHE.get(key)
+    if cached and (time.monotonic() - cached[0]) < 120.0:
+        return None, {"engine_source": "local_fallback", "model": model, "fallback_reason": cached[1]}
+
     system_prompt = (
         "You are Project MedSupply AI Copilot, a healthcare supply-chain intelligence assistant. "
         "Answer concisely using ONLY the live telemetry provided below. Highlight root causes, affected facilities, "
@@ -155,6 +165,8 @@ def query_gemini_with_context(question: str, network_context: str) -> tuple[str 
             reason = res.json().get("error", {}).get("message", reason)
         except Exception:
             pass
+        if res.status_code in (401, 403):
+            _AUTH_FAILURE_CACHE[key] = (time.monotonic(), reason)
         return None, {"engine_source": "local_fallback", "model": model, "fallback_reason": reason}
     except Exception as exc:
         return None, {"engine_source": "local_fallback", "model": model, "fallback_reason": type(exc).__name__}

@@ -241,7 +241,12 @@ export function App() {
             onConfigureAI={async (apiKey, model) => {
               const status = await api.configureAI(apiKey, model);
               setAiStatus(status);
-              showToast(status.connected ? 'Gemini API connected!' : status.message);
+              if (status.connected) {
+                setError(null);
+                showToast(`Gemini API connected (${status.model})!`);
+              } else {
+                setError(status.message);
+              }
             }}
             onRefreshAIStatus={async () => {
               const status = await api.getAIStatus();
@@ -279,7 +284,7 @@ export function App() {
         busy={busy}
       />
 
-      <CopilotDrawer open={copilotOpen} onClose={() => setCopilotOpen(false)} onNavigate={setActiveTab} />
+      <CopilotDrawer open={copilotOpen} aiStatus={aiStatus} onClose={() => setCopilotOpen(false)} onNavigate={setActiveTab} />
     </div>
   );
 }
