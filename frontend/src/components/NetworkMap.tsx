@@ -146,6 +146,14 @@ export const NetworkMap: React.FC<NetworkMapProps> = ({
                   className="animate-dash-flow"
                   markerEnd="url(#arrowCyan)"
                 />
+                {idx < 2 && (
+                  <g transform={`translate(${(x1 + 2 * mx + x2) / 4}, ${(y1 + 2 * my + y2) / 4})`}>
+                    <rect x="-24" y="-8" width="48" height="15" rx="5" fill="#041024" stroke={strokeColor} strokeOpacity={0.65} strokeWidth={0.8} />
+                    <text x="0" y="2.5" textAnchor="middle" fill={strokeColor} className="text-[7.5px] font-bold font-mono-num">
+                      {fromF.id.slice(-1)}→{toF.id.slice(-1)} {tr.quantity}u
+                    </text>
+                  </g>
+                )}
               </g>
             );
           })}

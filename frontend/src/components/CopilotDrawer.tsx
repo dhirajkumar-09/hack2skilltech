@@ -14,6 +14,8 @@ interface ChatMessage {
   text: string;
   highlights?: string[];
   suggestedRoute?: string;
+  engineSource?: string;
+  model?: string;
 }
 
 const PRESET_PROMPTS = [
@@ -82,6 +84,8 @@ export const CopilotDrawer: React.FC<CopilotDrawerProps> = ({ open, onClose, onN
           text: res.answer,
           highlights: res.highlights,
           suggestedRoute: res.suggested_route,
+          engineSource: res.engine_source,
+          model: res.model,
         },
       ]);
     } catch {
@@ -150,6 +154,21 @@ export const CopilotDrawer: React.FC<CopilotDrawerProps> = ({ open, onClose, onN
                     : 'bg-slate-900/90 border border-slate-700/80 text-slate-300'
                 }`}
               >
+                {m.role === 'assistant' && m.engineSource && (
+                  <div className="mb-1.5 flex items-center gap-1.5 text-[10px]">
+                    <span
+                      className={`px-1.5 py-0.5 rounded border font-mono-num ${
+                        m.engineSource === 'gemini_live'
+                          ? 'bg-emerald-500/15 text-emerald-300 border-emerald-400/30'
+                          : 'bg-sky-500/15 text-sky-300 border-sky-400/25'
+                      }`}
+                    >
+                      {m.engineSource === 'gemini_live'
+                        ? `Gemini Live · ${m.model ?? 'gemini-2.5-flash'}`
+                        : 'Local Grounded Engine'}
+                    </span>
+                  </div>
+                )}
                 {m.text.split('\n').map((line, i) => (
                   <p key={i} className="leading-relaxed mb-1 last:mb-0">
                     {renderSafeInline(line)}

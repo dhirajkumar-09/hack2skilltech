@@ -222,3 +222,8 @@ class ApplyScenarioRequest(BaseModel):
 
 class CopilotQueryRequest(BaseModel):
     question: str = Field(min_length=1, max_length=500)
+
+
+class ConfigureAIRequest(BaseModel):
+    api_key: str = Field(min_length=10, max_length=256)
+    model: Optional[str] = Field(default="gemini-2.5-flash", min_length=3, max_length=64)

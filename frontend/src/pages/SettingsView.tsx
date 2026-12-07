@@ -1,9 +1,12 @@
 import React, { useState } from 'react';
-import { Sliders, Flame, Truck, Clock, RotateCcw, Snowflake } from 'lucide-react';
-import type { DashboardPayload, EngineSettings } from '../types/supply';
+import { Sliders, Flame, Truck, Clock, RotateCcw, Snowflake, KeyRound, CheckCircle2, AlertTriangle, RefreshCw } from 'lucide-react';
+import type { AIStatus, DashboardPayload, EngineSettings } from '../types/supply';
 
 interface SettingsViewProps {
   data: DashboardPayload;
+  aiStatus: AIStatus | null;
+  onConfigureAI: (apiKey: string, model: string) => Promise<void>;
+  onRefreshAIStatus: () => Promise<void>;
   onUpdateSettings: (s: EngineSettings) => Promise<void>;
   onApplyScenario: (scenario: 'baseline' | 'flu_surge' | 'supplier_disruption' | 'expiry_crisis') => Promise<void>;
   onReset: () => Promise<void>;
@@ -12,12 +15,18 @@ interface SettingsViewProps {
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
   data,
+  aiStatus,
+  onConfigureAI,
+  onRefreshAIStatus,
   onUpdateSettings,
   onApplyScenario,
   onReset,
   busy,
 }) => {
   const [draft, setDraft] = useState<EngineSettings>(data.settings);
+  const [apiKeyInput, setApiKeyInput] = useState('');
+  const [modelInput, setModelInput] = useState(aiStatus?.model ?? 'gemini-2.5-flash');
+  const [aiBusy, setAiBusy] = useState(false);
 
   const scenarios: {
     id: 'baseline' | 'flu_surge' | 'supplier_disruption' | 'expiry_crisis';
@@ -54,10 +63,113 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   return (
     <div className="space-y-5">
       <div>
-        <h2 className="text-xl font-extrabold text-white">AI Engine Calibration & Scenario Lab</h2>
+        <h2 className="text-xl font-extrabold text-white">AI Engine Calibration, Gemini Key & Scenario Lab</h2>
         <p className="text-xs text-slate-400 mt-0.5">
-          Tune forecasting smoothing, safety stock service levels, and run live stress-test scenarios.
+          Configure server-side Gemini API integration, tune forecasting parameters, and run live stress-test scenarios.
         </p>
+      </div>
+
+      {/* Gemini API Integration & Live Diagnostics */}
+      <div className="glass-panel rounded-2xl p-4 md:p-5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <KeyRound className="w-4 h-4 text-sky-400" aria-hidden="true" />
+            <h3 className="text-sm font-bold text-white">Google Gemini AI Integration (Server-Side .env)</h3>
+          </div>
+          <button
+            type="button"
+            disabled={aiBusy}
+            onClick={async () => {
+              setAiBusy(true);
+              try {
+                await onRefreshAIStatus();
+              } finally {
+                setAiBusy(false);
+              }
+            }}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs font-semibold text-sky-300 cursor-pointer"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${aiBusy ? 'animate-spin' : ''}`} aria-hidden="true" />
+            Test Live Key
+          </button>
+        </div>
+
+        {aiStatus && (
+          <div
+            className={`rounded-xl border p-3 text-xs flex items-start gap-2.5 ${
+              aiStatus.connected
+                ? 'bg-emerald-950/35 border-emerald-500/40 text-emerald-200'
+                : 'bg-amber-950/35 border-amber-500/40 text-amber-200'
+            }`}
+          >
+            {aiStatus.connected ? (
+              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" aria-hidden="true" />
+            ) : (
+              <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" aria-hidden="true" />
+            )}
+            <div className="space-y-0.5">
+              <div className="font-bold">
+                Mode: {aiStatus.connected ? `Live Gemini (${aiStatus.model})` : 'Local Grounded Fallback Active'}
+                {aiStatus.masked_key && (
+                  <span className="ml-2 font-mono-num text-[11px] opacity-85">Key: {aiStatus.masked_key}</span>
+                )}
+              </div>
+              <div className="text-[11px] opacity-90">{aiStatus.message}</div>
+            </div>
+          </div>
+        )}
+
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!apiKeyInput.trim()) return;
+            setAiBusy(true);
+            try {
+              await onConfigureAI(apiKeyInput.trim(), modelInput);
+              setApiKeyInput('');
+            } finally {
+              setAiBusy(false);
+            }
+          }}
+          className="grid grid-cols-1 md:grid-cols-12 gap-2.5 text-xs"
+        >
+          <div className="md:col-span-6">
+            <label htmlFor="gemini-api-key-input" className="block text-slate-400 mb-1">
+              Update Gemini API Key (stored strictly in gitignored backend/.env)
+            </label>
+            <input
+              id="gemini-api-key-input"
+              type="password"
+              value={apiKeyInput}
+              onChange={(e) => setApiKeyInput(e.target.value)}
+              placeholder="Paste new Gemini API key..."
+              className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white font-mono-num"
+            />
+          </div>
+          <div className="md:col-span-3">
+            <label htmlFor="gemini-model-select" className="block text-slate-400 mb-1">
+              Gemini Model
+            </label>
+            <select
+              id="gemini-model-select"
+              value={modelInput}
+              onChange={(e) => setModelInput(e.target.value)}
+              className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white"
+            >
+              <option value="gemini-2.5-flash">gemini-2.5-flash</option>
+              <option value="gemini-2.5-pro">gemini-2.5-pro</option>
+            </select>
+          </div>
+          <div className="md:col-span-3 flex items-end">
+            <button
+              type="submit"
+              disabled={aiBusy || apiKeyInput.trim().length < 10}
+              className="w-full px-4 py-2 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold text-xs cursor-pointer disabled:opacity-40"
+            >
+              Save & Verify Key
+            </button>
+          </div>
+        </form>
       </div>
 
       {/* Scenario Presets */}

@@ -118,3 +118,41 @@ def test_copilot_handles_html_xss_payload_safely() -> None:
     res = client.post("/api/copilot/ask", json={"question": "<script>alert('xss')</script> Medicine X"})
     assert res.status_code == 200
     assert "Medicine X" in res.json()["answer"] or "Network Intelligence Summary" in res.json()["answer"]
+
+
+def test_ai_status_masks_key_and_supports_live_gemini_and_fallback(monkeypatch, tmp_path: Path) -> None:  # type: ignore[no-untyped-def]
+    from app import llm
+
+    # Never expose full key in /api/ai/status
+    res_status = client.get("/api/ai/status")
+    assert res_status.status_code == 200
+    body = res_status.json()
+    raw_key = llm.get_gemini_config()[0]
+    if raw_key:
+        assert raw_key not in str(body)
+        assert "..." in body["masked_key"]
+    assert body["mode"] in ("gemini_live", "local_fallback", "local_engine")
+
+    # Configure validation: reject too-short key
+    assert client.post("/api/ai/configure", json={"api_key": "short"}).status_code == 422
+
+    # Mock a 200 Gemini response to verify live path parses & returns gemini_live
+    class FakeResp:
+        status_code = 200
+
+        def json(self) -> dict:
+            return {"candidates": [{"content": {"parts": [{"text": "Gemini grounded insight: transfer 35 units."}]}}]}
+
+    monkeypatch.setenv("GEMINI_API_KEY", "AQ.FakeTestKey123456")
+    monkeypatch.setattr(llm.httpx, "post", lambda *args, **kwargs: FakeResp())
+
+    res_live = client.post("/api/copilot/ask", json={"question": "Why is Facility A at risk?"})
+    assert res_live.status_code == 200
+    assert res_live.json()["engine_source"] == "gemini_live"
+    assert "Gemini grounded insight" in res_live.json()["answer"]
+
+    # Mock save_gemini_key to isolated temp .env file
+    saved = llm.save_gemini_key("AQ.AnotherTestKey7890", "gemini-2.5-flash", env_path=tmp_path / ".env")
+    assert saved["connected"] is True
+    assert "AQ.Anot..." in saved["masked_key"]
+

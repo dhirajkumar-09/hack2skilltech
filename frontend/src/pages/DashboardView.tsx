@@ -134,14 +134,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       {/* 4 KPI Summary Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         <button
+          type="button"
           onClick={() => onNavigate('inventory')}
-          className="glass-panel glass-panel-hover rounded-2xl p-4 text-left flex items-center gap-4 cursor-pointer"
+          className="glass-panel glass-panel-hover border-t-2 border-t-sky-400/60 rounded-2xl p-4 text-left flex items-center gap-4 cursor-pointer"
         >
           <div className="w-12 h-12 rounded-2xl bg-sky-500/15 border border-sky-400/35 flex items-center justify-center text-sky-400 shrink-0 shadow-[0_0_20px_rgba(56,189,248,0.2)]">
-            <Pill className="w-6 h-6" />
+            <Pill className="w-6 h-6" aria-hidden="true" />
           </div>
           <div>
-            <div className="text-xs text-slate-400 font-medium">Total Medicines Tracked</div>
+            <div className="text-xs text-slate-300 font-medium">Total Medicines Tracked</div>
             <div className="flex items-baseline gap-2 mt-0.5">
               <span className="text-2xl font-extrabold text-white font-mono-num">
                 {kpis.total_medicines_tracked}
@@ -154,11 +155,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </button>
 
         <button
+          type="button"
           onClick={() => onNavigate('predictions')}
-          className="glass-panel glass-panel-hover rounded-2xl p-4 text-left flex items-center gap-4 cursor-pointer"
+          className="glass-panel glass-panel-hover border-t-2 border-t-rose-400/60 rounded-2xl p-4 text-left flex items-center gap-4 cursor-pointer"
         >
           <div className="w-12 h-12 rounded-2xl bg-rose-500/15 border border-rose-400/35 flex items-center justify-center text-rose-400 shrink-0 shadow-[0_0_20px_rgba(244,63,94,0.2)]">
-            <AlertTriangle className="w-6 h-6" />
+            <AlertTriangle className="w-6 h-6" aria-hidden="true" />
           </div>
           <div>
             <div className="text-xs text-slate-300 font-medium">
@@ -176,11 +178,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </button>
 
         <button
+          type="button"
           onClick={() => onNavigate('predictions')}
-          className="glass-panel glass-panel-hover rounded-2xl p-4 text-left flex items-center gap-4 cursor-pointer"
+          className="glass-panel glass-panel-hover border-t-2 border-t-amber-400/60 rounded-2xl p-4 text-left flex items-center gap-4 cursor-pointer"
         >
           <div className="w-12 h-12 rounded-2xl bg-amber-500/15 border border-amber-400/35 flex items-center justify-center text-amber-400 shrink-0 shadow-[0_0_20px_rgba(245,158,11,0.2)]">
-            <Clock className="w-6 h-6" />
+            <Clock className="w-6 h-6" aria-hidden="true" />
           </div>
           <div>
             <div className="text-xs text-slate-300 font-medium">
@@ -198,14 +201,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </button>
 
         <button
+          type="button"
           onClick={() => onNavigate('redistribution')}
-          className="glass-panel glass-panel-hover rounded-2xl p-4 text-left flex items-center gap-4 cursor-pointer"
+          className="glass-panel glass-panel-hover border-t-2 border-t-emerald-400/60 rounded-2xl p-4 text-left flex items-center gap-4 cursor-pointer"
         >
           <div className="w-12 h-12 rounded-2xl bg-emerald-500/15 border border-emerald-400/35 flex items-center justify-center text-emerald-400 shrink-0 shadow-[0_0_20px_rgba(16,185,129,0.2)]">
-            <ArrowLeftRight className="w-6 h-6" />
+            <ArrowLeftRight className="w-6 h-6" aria-hidden="true" />
           </div>
           <div>
-            <div className="text-xs text-slate-400 font-medium">Suggested Transfers</div>
+            <div className="text-xs text-slate-300 font-medium">Suggested Transfers</div>
             <div className="flex items-baseline gap-2 mt-0.5">
               <span className="text-2xl font-extrabold text-white font-mono-num">
                 {kpis.suggested_transfers_count}
@@ -267,6 +271,18 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         <div className="min-w-0">
                           <div className="text-xs font-bold text-white leading-snug">{rec.title}</div>
                           <p className="text-[11px] text-slate-300 mt-0.5 leading-snug">{rec.subtitle}</p>
+                          <div className="flex flex-wrap items-center gap-1.5 mt-1.5 text-[10px] font-mono-num">
+                            {rec.impact_metrics.confidence && (
+                              <span className="px-1.5 py-0.5 rounded bg-slate-950/60 text-sky-300 border border-sky-400/25">
+                                {rec.impact_metrics.confidence}% conf
+                              </span>
+                            )}
+                            {rec.impact_metrics.days_before !== undefined && rec.impact_metrics.days_after !== undefined && (
+                              <span className="px-1.5 py-0.5 rounded bg-slate-950/60 text-emerald-300 border border-emerald-400/25">
+                                {rec.impact_metrics.days_before}d → {rec.impact_metrics.days_after}d
+                              </span>
+                            )}
+                          </div>
                         </div>
                       </div>
                       <button

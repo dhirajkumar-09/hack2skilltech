@@ -18,6 +18,7 @@ from app.engine import (
     compute_redistribution_proposals,
     forecast_consumption,
 )
+from app.llm import query_gemini_with_context
 from app.models import (
     AdjustBatchRequest,
     AuditActionType,
@@ -783,7 +784,7 @@ class SupplyStore:
     def ask_copilot(self, question: str) -> dict[str, Any]:
         with self._lock:
             snap = self._compute_snapshot()
-            return answer_copilot_question(
+            local_resp = answer_copilot_question(
                 question,
                 self._state,
                 snap["analyses"],
@@ -791,3 +792,51 @@ class SupplyStore:
                 snap["po_recs"],
                 snap["expiry_alerts"],
             )
+
+            fac_map = {f.id: f for f in self._state.facilities}
+            med_map = {m.id: m for m in self._state.medicines}
+            at_risk = sorted(
+                [c for c in snap["analyses"].values() if c.days_until_stockout <= 10.0],
+                key=lambda c: c.days_until_stockout,
+            )[:8]
+            context_lines = [
+                f"Current Day: {self._state.current_day} | Scenario: {self._state.scenario_name}",
+                "At-Risk Inventory Cells:",
+                *[
+                    f"- {med_map[c.medicine_id].display_name} ({med_map[c.medicine_id].generic_name}) at {fac_map[c.facility_id].code}: "
+                    f"{c.usable_stock:.0f} units, burn {c.avg_daily_demand:.2f}/day ({c.trend_pct_7d:+.1f}% 7d), "
+                    f"DoS {c.days_until_stockout:.1f}d, risk {c.risk_level}"
+                    for c in at_risk
+                ],
+                "Top Redistribution Proposals:",
+                *[
+                    f"- {p.quantity} {med_map[p.medicine_id].display_name}: {fac_map[p.from_facility_id].code} -> "
+                    f"{fac_map[p.to_facility_id].code} ({p.transit_hours:.1f}h, saves {p.expiry_units_saved} expiring units)"
+                    for p in snap["proposals"][:5]
+                ],
+                "Expiry Alerts:",
+                *[
+                    f"- Lot {a['lot_number']} ({a['medicine_name']}) at {a['facility_code']}: "
+                    f"{a['projected_waste_units']}u waste risk in {a['days_until_expiry']}d"
+                    for a in snap["expiry_alerts"][:5]
+                ],
+                "Procurement Recommendations:",
+                *[
+                    f"- Order {po.quantity} {med_map[po.medicine_id].display_name} to {fac_map[po.target_facility_id].code} "
+                    f"(Lead Time {po.lead_time_days}d, Urgency {po.urgency})"
+                    for po in snap["po_recs"][:4]
+                ],
+            ]
+
+            gemini_text, meta = query_gemini_with_context(question, "\n".join(context_lines))
+            if gemini_text:
+                return {
+                    "answer": gemini_text,
+                    "highlights": local_resp["highlights"],
+                    "suggested_route": local_resp["suggested_route"],
+                    **meta,
+                }
+            return {
+                **local_resp,
+                **meta,
+            }

@@ -1,4 +1,5 @@
 import type {
+  AIStatus,
   CopilotResponse,
   DashboardPayload,
   EngineSettings,
@@ -128,6 +129,14 @@ export const api = {
     request<CopilotResponse>('/api/copilot/ask', {
       method: 'POST',
       body: JSON.stringify({ question }),
+    }),
+
+  getAIStatus: () => request<AIStatus>('/api/ai/status'),
+
+  configureAI: (apiKey: string, model: string) =>
+    request<AIStatus>('/api/ai/configure', {
+      method: 'POST',
+      body: JSON.stringify({ api_key: apiKey, model }),
     }),
 
   exportReport: () => request<Record<string, unknown>>('/api/reports/export'),

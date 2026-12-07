@@ -10,10 +10,12 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
+from app.llm import save_gemini_key, test_gemini_connection
 from app.models import (
     AdjustBatchRequest,
     AdvanceSimulationRequest,
     ApplyScenarioRequest,
+    ConfigureAIRequest,
     CopilotQueryRequest,
     CustomTransferRequest,
     EngineSettings,
@@ -178,6 +180,16 @@ def update_settings(settings: EngineSettings) -> dict:
 @app.post("/api/copilot/ask")
 def ask_copilot(req: CopilotQueryRequest) -> dict:
     return store.ask_copilot(req.question)
+
+
+@app.get("/api/ai/status")
+def get_ai_status() -> dict:
+    return test_gemini_connection()
+
+
+@app.post("/api/ai/configure")
+def configure_ai(req: ConfigureAIRequest) -> dict:
+    return save_gemini_key(req.api_key, req.model)
 
 
 @app.get("/api/reports/export")

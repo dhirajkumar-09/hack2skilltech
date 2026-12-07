@@ -314,4 +314,17 @@ export interface CopilotResponse {
   answer: string;
   highlights: string[];
   suggested_route: string;
+  engine_source?: 'gemini_live' | 'local_engine' | 'local_fallback';
+  model?: string;
+  fallback_reason?: string;
+}
+
+export interface AIStatus {
+  configured: boolean;
+  connected: boolean;
+  mode: 'gemini_live' | 'local_engine' | 'local_fallback';
+  model: string;
+  masked_key: string;
+  status_code: number | null;
+  message: string;
 }

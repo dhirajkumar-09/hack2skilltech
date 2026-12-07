@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Bot, Sparkles } from 'lucide-react';
 import { api } from './api/client';
 import { CopilotDrawer } from './components/CopilotDrawer';
 import { DecisionModal } from './components/DecisionModal';
@@ -10,10 +11,21 @@ import { ProcurementView } from './pages/ProcurementView';
 import { RedistributionView } from './pages/RedistributionView';
 import { ReportsView } from './pages/ReportsView';
 import { SettingsView } from './pages/SettingsView';
-import type { AIRecommendation, DashboardPayload, EngineSettings, NavTab } from './types/supply';
+import type { AIRecommendation, AIStatus, DashboardPayload, EngineSettings, NavTab } from './types/supply';
+
+const TAB_TITLES: Record<NavTab, string> = {
+  dashboard: 'Executive Intelligence Overview',
+  inventory: 'Digital Inventory & Batch Matrix',
+  predictions: 'Predictive Stockout & Expiry Intelligence',
+  redistribution: 'Smart Resource Redistribution',
+  procurement: 'Intelligent Procurement Planning',
+  reports: 'Executive Reports & Audit Trail',
+  settings: 'AI Calibration, Gemini Key & Scenario Lab',
+};
 
 export function App() {
   const [data, setData] = useState<DashboardPayload | null>(null);
+  const [aiStatus, setAiStatus] = useState<AIStatus | null>(null);
   const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -31,6 +43,7 @@ export function App() {
       .getDashboard()
       .then(setData)
       .catch((err) => setError(err instanceof Error ? err.message : 'Failed to load MedSupply API'));
+    api.getAIStatus().then(setAiStatus).catch(() => {});
   }, []);
 
   const runAction = async (fn: () => Promise<DashboardPayload>, successMsg?: string) => {
@@ -95,6 +108,44 @@ export function App() {
       />
 
       <main id="main-content" tabIndex={-1} className="flex-1 min-w-0 p-4 md:p-6 lg:p-7 overflow-x-hidden">
+        {/* Top Utility & Live AI Engine Strip */}
+        <header className="mb-4 rounded-2xl border border-sky-400/15 bg-slate-900/55 backdrop-blur-md px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 text-xs">
+            <span className="w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.8)]" aria-hidden="true" />
+            <span className="font-bold text-white tracking-tight">{TAB_TITLES[activeTab]}</span>
+            <span className="hidden sm:inline text-slate-400">·</span>
+            <span className="hidden sm:inline font-mono-num text-sky-300">Day {data.current_day}</span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {aiStatus && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('settings')}
+                title={aiStatus.message}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold border transition cursor-pointer ${
+                  aiStatus.connected
+                    ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-200 hover:bg-emerald-500/25'
+                    : 'bg-sky-500/15 border-sky-400/35 text-sky-200 hover:bg-sky-500/25'
+                }`}
+              >
+                <Sparkles className="w-3 h-3" aria-hidden="true" />
+                <span>
+                  {aiStatus.connected ? `Gemini Live (${aiStatus.model})` : 'Local AI Engine Active'}
+                </span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setCopilotOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-indigo-500/20 hover:bg-indigo-500/30 border border-indigo-400/40 text-xs font-semibold text-white transition cursor-pointer"
+            >
+              <Bot className="w-3.5 h-3.5 text-sky-300" aria-hidden="true" />
+              <span>AI Copilot</span>
+            </button>
+          </div>
+        </header>
+
         {toast && (
           <div
             role="status"
@@ -186,6 +237,16 @@ export function App() {
         {activeTab === 'settings' && (
           <SettingsView
             data={data}
+            aiStatus={aiStatus}
+            onConfigureAI={async (apiKey, model) => {
+              const status = await api.configureAI(apiKey, model);
+              setAiStatus(status);
+              showToast(status.connected ? 'Gemini API connected!' : status.message);
+            }}
+            onRefreshAIStatus={async () => {
+              const status = await api.getAIStatus();
+              setAiStatus(status);
+            }}
             onUpdateSettings={(s: EngineSettings) =>
               runAction(() => api.updateSettings(s), 'AI parameters updated and forecasts recalculated.')
             }
