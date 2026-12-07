@@ -1,0 +1,208 @@
+import { useEffect, useState } from 'react';
+import { api } from './api/client';
+import { CopilotDrawer } from './components/CopilotDrawer';
+import { DecisionModal } from './components/DecisionModal';
+import { Sidebar } from './components/Sidebar';
+import { DashboardView } from './pages/DashboardView';
+import { InventoryView } from './pages/InventoryView';
+import { PredictionsView } from './pages/PredictionsView';
+import { ProcurementView } from './pages/ProcurementView';
+import { RedistributionView } from './pages/RedistributionView';
+import { ReportsView } from './pages/ReportsView';
+import { SettingsView } from './pages/SettingsView';
+import type { AIRecommendation, DashboardPayload, EngineSettings, NavTab } from './types/supply';
+
+export function App() {
+  const [data, setData] = useState<DashboardPayload | null>(null);
+  const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+  const [activeDecision, setActiveDecision] = useState<AIRecommendation | null>(null);
+  const [copilotOpen, setCopilotOpen] = useState(false);
+
+  const showToast = (msg: string) => {
+    setToast(msg);
+    window.setTimeout(() => setToast(null), 4000);
+  };
+
+  useEffect(() => {
+    api
+      .getDashboard()
+      .then(setData)
+      .catch((err) => setError(err instanceof Error ? err.message : 'Failed to load MedSupply API'));
+  }, []);
+
+  const runAction = async (fn: () => Promise<DashboardPayload>, successMsg?: string) => {
+    setBusy(true);
+    setError(null);
+    try {
+      const updated = await fn();
+      setData(updated);
+      if (successMsg) showToast(successMsg);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Operation failed');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (!data && !error) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[#060d1b] text-sky-300 text-sm font-semibold">
+        Initializing Project MedSupply AI Intelligence Engine...
+      </div>
+    );
+  }
+
+  if (error && !data) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[#060d1b] p-6">
+        <div className="glass-panel rounded-2xl p-6 max-w-md text-center space-y-3">
+          <h2 className="text-lg font-bold text-rose-300">Backend Connection Unavailable</h2>
+          <p className="text-xs text-slate-300">{error}</p>
+          <button
+            onClick={() => window.location.reload()}
+            className="px-4 py-2 rounded-xl bg-sky-500 text-slate-950 font-bold text-xs cursor-pointer"
+          >
+            Retry Connection
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (!data) return null;
+
+  return (
+    <div className="min-h-screen flex flex-col lg:flex-row bg-[#060d1b] text-slate-100">
+      <Sidebar
+        activeTab={activeTab}
+        onSelectTab={setActiveTab}
+        currentDay={data.current_day}
+        scenarioName={data.scenario_name}
+        transferCount={data.kpis.suggested_transfers_count}
+        poCount={data.kpis.recommended_po_count}
+        onAdvanceDay={() => runAction(() => api.advanceSimulation(1), 'Simulated +1 day across all facilities.')}
+        onOpenCopilot={() => setCopilotOpen(true)}
+        busy={busy}
+      />
+
+      <main className="flex-1 min-w-0 p-4 md:p-6 lg:p-7 overflow-x-hidden">
+        {toast && (
+          <div className="mb-4 px-4 py-2.5 rounded-xl bg-emerald-500/20 border border-emerald-400/45 text-emerald-200 text-xs font-semibold flex items-center justify-between">
+            <span>{toast}</span>
+            <button onClick={() => setToast(null)} className="text-emerald-300 hover:text-white cursor-pointer">
+              Dismiss
+            </button>
+          </div>
+        )}
+        {error && (
+          <div className="mb-4 px-4 py-2.5 rounded-xl bg-rose-500/20 border border-rose-400/45 text-rose-200 text-xs font-semibold">
+            {error}
+          </div>
+        )}
+
+        {activeTab === 'dashboard' && (
+          <DashboardView
+            data={data}
+            onNavigate={setActiveTab}
+            onInspectDecision={setActiveDecision}
+            onApplyScenario={(s) => runAction(() => api.applyScenario(s), `Scenario applied: ${s.replace('_', ' ')}`)}
+            onReset={() => runAction(() => api.resetBaseline(), 'Reset to Challenge Baseline network.')}
+            busy={busy}
+          />
+        )}
+
+        {activeTab === 'inventory' && (
+          <InventoryView
+            data={data}
+            onAdjustBatch={(p) => runAction(() => api.adjustBatch(p), `Updated lot ${p.lot_number}.`)}
+            onLogConsumption={(p) => runAction(() => api.logConsumption(p), 'Dispensing logged & FEFO deducted.')}
+            busy={busy}
+          />
+        )}
+
+        {activeTab === 'predictions' && <PredictionsView data={data} onNavigate={setActiveTab} />}
+
+        {activeTab === 'redistribution' && (
+          <RedistributionView
+            data={data}
+            onApprove={(id, actor, notes) =>
+              runAction(() => api.approveTransfer(id, actor, notes), 'Transfer authorized & dispatched!')
+            }
+            onComplete={(id) => runAction(() => api.completeTransfer(id), 'Transfer delivered and checked into inventory!')}
+            onReject={(id, actor, notes) =>
+              runAction(() => api.rejectTransfer(id, actor, notes), 'Transfer proposal declined.')
+            }
+            onUpdateDashboard={(next) => {
+              setData(next);
+              showToast('Custom transfer dispatched!');
+            }}
+            busy={busy}
+          />
+        )}
+
+        {activeTab === 'procurement' && (
+          <ProcurementView
+            data={data}
+            onPlaceOrder={(medId, facId, qty, actor) =>
+              runAction(
+                () =>
+                  api.placeOrder({
+                    medicine_id: medId,
+                    target_facility_id: facId,
+                    quantity: qty,
+                    approved_by: actor,
+                  }),
+                'Purchase Order placed and factored into forecast!'
+              )
+            }
+            onReceiveOrder={(poId) => runAction(() => api.receiveOrder(poId), 'Shipment received into inventory!')}
+            busy={busy}
+          />
+        )}
+
+        {activeTab === 'reports' && <ReportsView data={data} />}
+
+        {activeTab === 'settings' && (
+          <SettingsView
+            data={data}
+            onUpdateSettings={(s: EngineSettings) =>
+              runAction(() => api.updateSettings(s), 'AI parameters updated and forecasts recalculated.')
+            }
+            onApplyScenario={(s) => runAction(() => api.applyScenario(s), `Applied scenario: ${s}`)}
+            onReset={() => runAction(() => api.resetBaseline(), 'Restored default Challenge Baseline.')}
+            busy={busy}
+          />
+        )}
+      </main>
+
+      <DecisionModal
+        recommendation={activeDecision}
+        dashboard={data}
+        onClose={() => setActiveDecision(null)}
+        onApproveTransfer={(id, actor) =>
+          runAction(() => api.approveTransfer(id, actor), 'Transfer authorized & dispatched!')
+        }
+        onPlaceOrder={(medId, facId, qty, actor) =>
+          runAction(
+            () =>
+              api.placeOrder({
+                medicine_id: medId,
+                target_facility_id: facId,
+                quantity: qty,
+                approved_by: actor,
+              }),
+            'Purchase order placed!'
+          )
+        }
+        busy={busy}
+      />
+
+      <CopilotDrawer open={copilotOpen} onClose={() => setCopilotOpen(false)} onNavigate={setActiveTab} />
+    </div>
+  );
+}
+
+export default App;
