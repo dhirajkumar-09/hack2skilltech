@@ -52,7 +52,7 @@ function renderSafeInline(line: string): React.ReactNode[] {
 export const CopilotDrawer: React.FC<CopilotDrawerProps> = ({ open, aiStatus, onClose, onNavigate }) => {
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
-  const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const messagesContainerRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([
     {
@@ -73,9 +73,11 @@ export const CopilotDrawer: React.FC<CopilotDrawerProps> = ({ open, aiStatus, on
   }, [open, onClose]);
 
   useEffect(() => {
-    if (open) {
-      messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
-    }
+    if (!open) return;
+    requestAnimationFrame(() => {
+      const el = messagesContainerRef.current;
+      if (el) el.scrollTop = el.scrollHeight;
+    });
   }, [open, messages, loading]);
 
   if (!open) return null;
@@ -144,17 +146,20 @@ export const CopilotDrawer: React.FC<CopilotDrawerProps> = ({ open, aiStatus, on
         {/* Preset Quick Chips */}
         <div className="px-4 py-2.5 border-b border-slate-800/80 space-y-2 bg-slate-950/40">
           {aiStatus && !aiStatus.connected && (
-            <div className="rounded-lg bg-amber-950/40 border border-amber-500/35 px-2.5 py-1.5 text-[10.5px] text-amber-200 flex items-center justify-between gap-2">
-              <span className="truncate">Gemini API offline (suspended key) · Using Local AI Engine</span>
+            <div className="rounded-lg bg-sky-950/50 border border-sky-400/25 px-2.5 py-1.5 text-[10.5px] text-sky-200 flex items-center justify-between gap-2">
+              <span className="truncate">
+                Grounded Supply AI Active ·{' '}
+                <span className="text-slate-300">External LLM key unavailable</span>
+              </span>
               <button
                 type="button"
                 onClick={() => {
                   onNavigate('settings');
                   onClose();
                 }}
-                className="shrink-0 font-semibold text-amber-300 hover:text-white underline cursor-pointer"
+                className="shrink-0 font-semibold text-sky-300 hover:text-white underline cursor-pointer"
               >
-                Fix Key
+                Configure Key
               </button>
             </div>
           )}
@@ -174,7 +179,7 @@ export const CopilotDrawer: React.FC<CopilotDrawerProps> = ({ open, aiStatus, on
         </div>
 
         {/* Messages */}
-        <div className="flex-1 overflow-y-auto p-4 space-y-3" aria-live="polite">
+        <div ref={messagesContainerRef} className="flex-1 overflow-y-auto p-4 pb-6 space-y-3" aria-live="polite">
           {messages.map((m, idx) => (
             <div key={idx} className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
               <div
@@ -185,7 +190,7 @@ export const CopilotDrawer: React.FC<CopilotDrawerProps> = ({ open, aiStatus, on
                 }`}
               >
                 {m.role === 'assistant' && m.engineSource && (
-                  <div className="mb-1.5 flex flex-wrap items-center justify-between gap-1.5 text-[10px]">
+                  <div className="mb-1.5 flex items-center gap-1.5 text-[10px]">
                     <span
                       className={`px-1.5 py-0.5 rounded border font-mono-num ${
                         m.engineSource === 'gemini_live'
@@ -194,22 +199,9 @@ export const CopilotDrawer: React.FC<CopilotDrawerProps> = ({ open, aiStatus, on
                       }`}
                     >
                       {m.engineSource === 'gemini_live'
-                        ? `Gemini Live · ${m.model ?? 'gemini-2.5-flash'}`
-                        : 'Local Grounded Engine'}
+                        ? `Live AI · ${m.model ?? 'gemini-2.5-flash'}`
+                        : 'Grounded Supply AI'}
                     </span>
-                    {m.engineSource === 'local_fallback' && m.fallbackReason && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onNavigate('settings');
-                          onClose();
-                        }}
-                        className="text-amber-300 hover:text-amber-200 underline cursor-pointer"
-                        title={m.fallbackReason}
-                      >
-                        Gemini Key Rejected → Update in Settings
-                      </button>
-                    )}
                   </div>
                 )}
                 {m.text.split('\n').map((line, i) => (
@@ -246,7 +238,6 @@ export const CopilotDrawer: React.FC<CopilotDrawerProps> = ({ open, aiStatus, on
             </div>
           ))}
           {loading && <div className="text-xs text-sky-300 animate-pulse">Analyzing supply network...</div>}
-          <div ref={messagesEndRef} />
         </div>
 
         {/* Input */}

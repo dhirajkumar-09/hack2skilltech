@@ -61,8 +61,80 @@ def save_gemini_key(api_key: str, model: str | None = None, env_path: Path = ENV
     return test_gemini_connection()
 
 
+def _detect_provider(key: str, requested_model: str | None = None) -> tuple[str, str]:
+    """Detect LLM provider from key prefix and select a sensible default model."""
+    k = key.strip()
+    if k.startswith("gsk_"):
+        model = requested_model if requested_model and not requested_model.startswith("gemini") else "llama-3.3-70b-versatile"
+        return "groq", model
+    if k.startswith("sk-or-"):
+        model = requested_model if requested_model and not requested_model.startswith("gemini") else "google/gemini-2.0-flash-001"
+        return "openrouter", model
+    if k.startswith("sk-"):
+        model = requested_model if requested_model and not requested_model.startswith("gemini") else "gpt-4o-mini"
+        return "openai", model
+    model = requested_model or DEFAULT_MODEL
+    return "gemini", model
+
+
+def _call_provider(key: str, model: str, system_prompt: str | None, user_prompt: str, max_tokens: int = 420) -> tuple[int, str | None, str]:
+    """Call Gemini, Groq, OpenAI, or OpenRouter uniformly. Returns (status_code, text_or_none, error_message)."""
+    provider, resolved_model = _detect_provider(key, model)
+    if provider == "gemini":
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{resolved_model}:generateContent"
+        payload: dict[str, Any] = {
+            "contents": [{"parts": [{"text": user_prompt}]}],
+            "generationConfig": {"temperature": 0.2, "maxOutputTokens": max_tokens},
+        }
+        if system_prompt:
+            payload["system_instruction"] = {"parts": [{"text": system_prompt}]}
+        res = httpx.post(url, headers={"x-goog-api-key": key, "Content-Type": "application/json"}, json=payload, timeout=10.0)
+        if res.status_code == 200:
+            data = res.json()
+            candidates = data.get("candidates", [])
+            if candidates:
+                parts = candidates[0].get("content", {}).get("parts", [])
+                text = "".join(p.get("text", "") for p in parts).strip()
+                return 200, text or None, ""
+        err_msg = f"HTTP {res.status_code}"
+        try:
+            err_msg = res.json().get("error", {}).get("message", err_msg)
+        except Exception:
+            pass
+        return res.status_code, None, err_msg
+
+    # OpenAI-compatible chat completions (Groq / OpenAI / OpenRouter)
+    endpoints = {
+        "groq": "https://api.groq.com/openai/v1/chat/completions",
+        "openai": "https://api.openai.com/v1/chat/completions",
+        "openrouter": "https://openrouter.ai/api/v1/chat/completions",
+    }
+    messages = []
+    if system_prompt:
+        messages.append({"role": "system", "content": system_prompt})
+    messages.append({"role": "user", "content": user_prompt})
+    res = httpx.post(
+        endpoints[provider],
+        headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
+        json={"model": resolved_model, "messages": messages, "temperature": 0.2, "max_tokens": max_tokens},
+        timeout=10.0,
+    )
+    if res.status_code == 200:
+        data = res.json()
+        choices = data.get("choices", [])
+        if choices:
+            text = (choices[0].get("message", {}).get("content") or "").strip()
+            return 200, text or None, ""
+    err_msg = f"HTTP {res.status_code}"
+    try:
+        err_msg = res.json().get("error", {}).get("message", err_msg)
+    except Exception:
+        pass
+    return res.status_code, None, err_msg
+
+
 def test_gemini_connection() -> dict[str, Any]:
-    """Verify whether the configured Gemini API key can complete a minimal request."""
+    """Verify whether the configured AI API key can complete a minimal request."""
     key, model = get_gemini_config()
     if key:
         _AUTH_FAILURE_CACHE.pop(key, None)
@@ -74,64 +146,53 @@ def test_gemini_connection() -> dict[str, Any]:
             "model": model,
             "masked_key": "",
             "status_code": None,
-            "message": "No Gemini API key configured; running deterministic local AI engine.",
+            "message": "No LLM API key configured; running deterministic local AI engine.",
         }
 
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+    provider, resolved_model = _detect_provider(key, model)
     try:
-        res = httpx.post(
-            url,
-            headers={"x-goog-api-key": key, "Content-Type": "application/json"},
-            json={"contents": [{"parts": [{"text": "Reply with OK"}]}]},
-            timeout=6.0,
-        )
-        if res.status_code == 200:
+        status_code, _, err_msg = _call_provider(key, resolved_model, None, "Reply with OK", max_tokens=20)
+        if status_code == 200:
             return {
                 "configured": True,
                 "connected": True,
                 "mode": "gemini_live",
-                "model": model,
+                "model": f"{provider}:{resolved_model}",
                 "masked_key": mask_api_key(key),
                 "status_code": 200,
-                "message": f"Connected to Google Gemini ({model}).",
+                "message": f"Connected to {provider.title()} ({resolved_model}).",
             }
-
-        err_msg = f"HTTP {res.status_code}"
-        try:
-            err_json = res.json()
-            err_msg = err_json.get("error", {}).get("message", err_msg)
-        except Exception:
-            pass
         return {
             "configured": True,
             "connected": False,
             "mode": "local_fallback",
-            "model": model,
+            "model": resolved_model,
             "masked_key": mask_api_key(key),
-            "status_code": res.status_code,
-            "message": f"Gemini key rejected ({err_msg}). Using deterministic local AI fallback.",
+            "status_code": status_code,
+            "message": f"{provider.title()} key rejected ({err_msg}). Using deterministic local AI fallback.",
         }
     except Exception as exc:
         return {
             "configured": True,
             "connected": False,
             "mode": "local_fallback",
-            "model": model,
+            "model": resolved_model,
             "masked_key": mask_api_key(key),
             "status_code": None,
-            "message": f"Gemini unreachable ({type(exc).__name__}). Using deterministic local AI fallback.",
+            "message": f"{provider.title()} unreachable ({type(exc).__name__}). Using deterministic local AI fallback.",
         }
 
 
 def query_gemini_with_context(question: str, network_context: str) -> tuple[str | None, dict[str, Any]]:
-    """Query Google Gemini grounded in live supply-chain telemetry. Returns (text_or_none, status_meta)."""
+    """Query configured LLM grounded in live supply-chain telemetry. Returns (text_or_none, status_meta)."""
     key, model = get_gemini_config()
     if not key or key == "your_gemini_api_key_here":
         return None, {"engine_source": "local_engine", "model": model, "fallback_reason": "not_configured"}
 
+    provider, resolved_model = _detect_provider(key, model)
     cached = _AUTH_FAILURE_CACHE.get(key)
     if cached and (time.monotonic() - cached[0]) < 120.0:
-        return None, {"engine_source": "local_fallback", "model": model, "fallback_reason": cached[1]}
+        return None, {"engine_source": "local_fallback", "model": resolved_model, "fallback_reason": cached[1]}
 
     system_prompt = (
         "You are Project MedSupply AI Copilot, a healthcare supply-chain intelligence assistant. "
@@ -140,33 +201,12 @@ def query_gemini_with_context(question: str, network_context: str) -> tuple[str 
         f"LIVE TELEMETRY:\n{network_context}"
     )
 
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
     try:
-        res = httpx.post(
-            url,
-            headers={"x-goog-api-key": key, "Content-Type": "application/json"},
-            json={
-                "system_instruction": {"parts": [{"text": system_prompt}]},
-                "contents": [{"parts": [{"text": question}]}],
-                "generationConfig": {"temperature": 0.2, "maxOutputTokens": 420},
-            },
-            timeout=10.0,
-        )
-        if res.status_code == 200:
-            data = res.json()
-            candidates = data.get("candidates", [])
-            if candidates:
-                parts = candidates[0].get("content", {}).get("parts", [])
-                text = "".join(p.get("text", "") for p in parts).strip()
-                if text:
-                    return text, {"engine_source": "gemini_live", "model": model}
-        reason = f"http_{res.status_code}"
-        try:
-            reason = res.json().get("error", {}).get("message", reason)
-        except Exception:
-            pass
-        if res.status_code in (401, 403):
-            _AUTH_FAILURE_CACHE[key] = (time.monotonic(), reason)
-        return None, {"engine_source": "local_fallback", "model": model, "fallback_reason": reason}
+        status_code, text, err_msg = _call_provider(key, resolved_model, system_prompt, question, max_tokens=420)
+        if status_code == 200 and text:
+            return text, {"engine_source": "gemini_live", "model": f"{provider}:{resolved_model}"}
+        if status_code in (401, 403):
+            _AUTH_FAILURE_CACHE[key] = (time.monotonic(), err_msg)
+        return None, {"engine_source": "local_fallback", "model": resolved_model, "fallback_reason": err_msg}
     except Exception as exc:
-        return None, {"engine_source": "local_fallback", "model": model, "fallback_reason": type(exc).__name__}
+        return None, {"engine_source": "local_fallback", "model": resolved_model, "fallback_reason": type(exc).__name__}

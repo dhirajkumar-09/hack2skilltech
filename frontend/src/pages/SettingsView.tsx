@@ -74,7 +74,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <KeyRound className="w-4 h-4 text-sky-400" aria-hidden="true" />
-            <h3 className="text-sm font-bold text-white">Google Gemini AI Integration (Server-Side .env)</h3>
+            <h3 className="text-sm font-bold text-white">LLM AI Key Integration (Gemini / Groq / OpenAI)</h3>
           </div>
           <button
             type="button"
@@ -135,20 +135,20 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         >
           <div className="md:col-span-6">
             <label htmlFor="gemini-api-key-input" className="block text-slate-400 mb-1">
-              Update Gemini API Key (stored strictly in gitignored backend/.env)
+              Update API Key (Gemini `AIza...`, Groq `gsk_...`, or OpenAI `sk-...`)
             </label>
             <input
               id="gemini-api-key-input"
               type="password"
               value={apiKeyInput}
               onChange={(e) => setApiKeyInput(e.target.value)}
-              placeholder="Paste new Gemini API key..."
+              placeholder="Paste active Gemini, Groq, or OpenAI key..."
               className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white font-mono-num"
             />
           </div>
           <div className="md:col-span-3">
             <label htmlFor="gemini-model-select" className="block text-slate-400 mb-1">
-              Gemini Model
+              Preferred Model
             </label>
             <select
               id="gemini-model-select"
@@ -158,6 +158,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             >
               <option value="gemini-2.5-flash">gemini-2.5-flash</option>
               <option value="gemini-2.5-pro">gemini-2.5-pro</option>
+              <option value="llama-3.3-70b-versatile">llama-3.3-70b-versatile (Groq)</option>
+              <option value="gpt-4o-mini">gpt-4o-mini (OpenAI)</option>
             </select>
           </div>
           <div className="md:col-span-3 flex items-end">
