@@ -156,3 +156,16 @@ def test_ai_status_masks_key_and_supports_live_gemini_and_fallback(monkeypatch, 
     assert saved["connected"] is True
     assert "AQ.Anot..." in saved["masked_key"]
 
+
+def test_allowed_origins_builder_ignores_wildcard_and_adds_render_url(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    from app.main import _build_allowed_origins
+
+    monkeypatch.setenv("RENDER_EXTERNAL_URL", "https://medsupply.onrender.com/")
+    monkeypatch.setenv("ALLOWED_ORIGINS", "https://medsupply-ui.vercel.app, *, https://app.example.com/")
+    origins = _build_allowed_origins()
+    assert "https://medsupply.onrender.com" in origins
+    assert "https://medsupply-ui.vercel.app" in origins
+    assert "https://app.example.com" in origins
+    assert "*" not in origins
+
+

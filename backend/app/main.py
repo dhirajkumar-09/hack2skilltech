@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
+import os
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
@@ -32,14 +33,27 @@ app = FastAPI(
     description="Predictive stockout, expiry intelligence, smart redistribution, and procurement planning API.",
 )
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=[
+def _build_allowed_origins() -> list[str]:
+    origins = [
         "http://127.0.0.1:8000",
         "http://localhost:8000",
         "http://127.0.0.1:5173",
         "http://localhost:5173",
-    ],
+    ]
+    render_url = os.environ.get("RENDER_EXTERNAL_URL", "").strip().rstrip("/")
+    if render_url:
+        origins.append(render_url)
+    extra = os.environ.get("ALLOWED_ORIGINS", "")
+    for item in extra.split(","):
+        cleaned = item.strip().rstrip("/")
+        if cleaned and cleaned != "*":
+            origins.append(cleaned)
+    return list(dict.fromkeys(origins))
+
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=_build_allowed_origins(),
     allow_credentials=False,
     allow_methods=["GET", "POST", "PUT", "OPTIONS"],
     allow_headers=["Content-Type"],

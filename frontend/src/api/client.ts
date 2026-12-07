@@ -6,8 +6,11 @@ import type {
   PredictionDetailPayload,
 } from '../types/supply';
 
+const API_BASE = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/+$/, '');
+
 async function request<T>(url: string, options?: RequestInit): Promise<T> {
-  const res = await fetch(url, {
+  const target = url.startsWith('http') ? url : `${API_BASE}${url}`;
+  const res = await fetch(target, {
     headers: { 'Content-Type': 'application/json' },
     ...options,
   });
