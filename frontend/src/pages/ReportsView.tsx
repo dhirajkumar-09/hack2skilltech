@@ -19,6 +19,12 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ data }) => {
     URL.revokeObjectURL(url);
   };
 
+  const sanitizeCsvCell = (raw: string) => {
+    // Prevent spreadsheet formula injection (=, +, -, @, tab, CR)
+    const safe = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+    return `"${safe.replace(/"/g, '""')}"`;
+  };
+
   const downloadCsv = () => {
     const header = ['Medicine', 'Generic', 'Facility', 'Stock', 'DailyBurn', 'DaysUntilStockout', 'RiskLevel', 'ProjectedWaste'];
     const rows: string[][] = [];
@@ -37,7 +43,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ data }) => {
         ]);
       }
     }
-    const csv = [header, ...rows].map((r) => r.map((v) => `"${v}"`).join(',')).join('\n');
+    const csv = [header, ...rows].map((r) => r.map(sanitizeCsvCell).join(',')).join('\n');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');

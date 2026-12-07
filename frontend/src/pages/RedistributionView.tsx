@@ -96,10 +96,14 @@ export const RedistributionView: React.FC<RedistributionViewProps> = ({
         </div>
 
         <div className="flex items-center gap-2 text-xs">
-          <span className="text-slate-400">Authorizing Officer:</span>
+          <label htmlFor="redistribution-actor" className="text-slate-400">
+            Authorizing Officer:
+          </label>
           <input
+            id="redistribution-actor"
             type="text"
             value={actor}
+            maxLength={120}
             onChange={(e) => setActor(e.target.value)}
             className="px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-white w-60"
           />
@@ -270,6 +274,7 @@ export const RedistributionView: React.FC<RedistributionViewProps> = ({
 
         <div className="grid grid-cols-1 sm:grid-cols-5 gap-2.5 text-xs">
           <select
+            aria-label="Custom transfer medicine"
             value={customMed}
             onChange={(e) => setCustomMed(e.target.value)}
             className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white"
@@ -281,6 +286,7 @@ export const RedistributionView: React.FC<RedistributionViewProps> = ({
             ))}
           </select>
           <select
+            aria-label="Custom transfer donor facility"
             value={customFrom}
             onChange={(e) => setCustomFrom(e.target.value)}
             className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white"
@@ -292,6 +298,7 @@ export const RedistributionView: React.FC<RedistributionViewProps> = ({
             ))}
           </select>
           <select
+            aria-label="Custom transfer recipient facility"
             value={customTo}
             onChange={(e) => setCustomTo(e.target.value)}
             className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white"
@@ -304,7 +311,9 @@ export const RedistributionView: React.FC<RedistributionViewProps> = ({
           </select>
           <input
             type="number"
+            aria-label="Custom transfer quantity"
             min={1}
+            max={100000}
             value={customQty}
             onChange={(e) => setCustomQty(Number(e.target.value))}
             className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white font-mono-num"

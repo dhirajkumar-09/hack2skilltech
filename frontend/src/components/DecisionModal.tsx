@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   X,
   ShieldAlert,
@@ -29,6 +29,16 @@ export const DecisionModal: React.FC<DecisionModalProps> = ({
   busy,
 }) => {
   const [actor, setActor] = useState('Dr. Elena Vance (Chief Pharmacist)');
+
+  useEffect(() => {
+    if (!recommendation) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [recommendation, onClose]);
+
   if (!recommendation) return null;
 
   const linkedTransfer = recommendation.linked_transfer_id
@@ -50,7 +60,12 @@ export const DecisionModal: React.FC<DecisionModalProps> = ({
   const medMap = Object.fromEntries(dashboard.medicines.map((m) => [m.id, m]));
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 backdrop-blur-sm p-4">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="decision-modal-title"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 backdrop-blur-sm p-4"
+    >
       <div className="glass-panel w-full max-w-2xl rounded-2xl border border-sky-400/30 overflow-hidden shadow-2xl">
         {/* Header */}
         <div className="px-6 py-4 border-b border-sky-400/15 flex items-start justify-between gap-4 bg-slate-900/60">
@@ -65,25 +80,29 @@ export const DecisionModal: React.FC<DecisionModalProps> = ({
               }`}
             >
               {recommendation.kind === 'stockout' ? (
-                <ShieldAlert className="w-5 h-5" />
+                <ShieldAlert className="w-5 h-5" aria-hidden="true" />
               ) : recommendation.kind === 'redistribution' ? (
-                <ArrowLeftRight className="w-5 h-5" />
+                <ArrowLeftRight className="w-5 h-5" aria-hidden="true" />
               ) : (
-                <ShoppingCart className="w-5 h-5" />
+                <ShoppingCart className="w-5 h-5" aria-hidden="true" />
               )}
             </div>
             <div>
               <div className="flex items-center gap-2 text-[11px] uppercase tracking-wider text-sky-300 font-semibold">
-                <Sparkles className="w-3.5 h-3.5" /> Explainable AI Decision Intelligence
+                <Sparkles className="w-3.5 h-3.5" aria-hidden="true" /> Explainable AI Decision Intelligence
               </div>
-              <h3 className="text-lg font-bold text-white">{recommendation.title}</h3>
+              <h3 id="decision-modal-title" className="text-lg font-bold text-white">
+                {recommendation.title}
+              </h3>
             </div>
           </div>
           <button
+            type="button"
             onClick={onClose}
+            aria-label="Close decision modal"
             className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer"
           >
-            <X className="w-5 h-5" />
+            <X className="w-5 h-5" aria-hidden="true" />
           </button>
         </div>
 
@@ -190,10 +209,14 @@ export const DecisionModal: React.FC<DecisionModalProps> = ({
           {(linkedTransfer?.status === 'proposed' || linkedPo?.status === 'recommended') && (
             <div className="flex flex-col sm:flex-row sm:items-center gap-3 pt-2 border-t border-slate-800">
               <div className="flex-1">
-                <label className="block text-[11px] text-slate-400 mb-1">Authorized Personnel</label>
+                <label htmlFor="decision-actor-input" className="block text-[11px] text-slate-400 mb-1">
+                  Authorized Personnel
+                </label>
                 <input
+                  id="decision-actor-input"
                   type="text"
                   value={actor}
+                  maxLength={120}
                   onChange={(e) => setActor(e.target.value)}
                   className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white focus:outline-none focus:border-sky-400"
                 />

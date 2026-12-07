@@ -161,8 +161,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <AlertTriangle className="w-6 h-6" />
           </div>
           <div>
-            <div className="text-xs text-slate-400 font-medium">
-              At Risk of Stockout <span className="text-slate-500">(within {data.settings.stockout_high_days}d)</span>
+            <div className="text-xs text-slate-300 font-medium">
+              At Risk of Stockout <span className="text-slate-400">(within {data.settings.stockout_high_days}d)</span>
             </div>
             <div className="flex items-baseline gap-2 mt-0.5">
               <span className="text-2xl font-extrabold text-white font-mono-num">
@@ -183,8 +183,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <Clock className="w-6 h-6" />
           </div>
           <div>
-            <div className="text-xs text-slate-400 font-medium">
-              Expiring Soon <span className="text-slate-500">(within {data.settings.expiry_warning_days}d)</span>
+            <div className="text-xs text-slate-300 font-medium">
+              Expiring Soon <span className="text-slate-400">(within {data.settings.expiry_warning_days}d)</span>
             </div>
             <div className="flex items-baseline gap-2 mt-0.5">
               <span className="text-2xl font-extrabold text-white font-mono-num">
@@ -322,7 +322,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 {data.facilities.map((fac) => (
                   <th key={fac.id} className="py-2.5 px-3 font-semibold text-center">
                     <div>{fac.code}</div>
-                    <div className="text-[10px] font-normal text-slate-500 truncate max-w-[130px] mx-auto">
+                    <div className="text-[10px] font-normal text-slate-400 truncate max-w-[130px] mx-auto">
                       {fac.name}
                     </div>
                   </th>

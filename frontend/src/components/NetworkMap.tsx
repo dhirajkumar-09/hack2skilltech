@@ -76,7 +76,12 @@ export const NetworkMap: React.FC<NetworkMapProps> = ({
 
       {/* Interactive Network Topology SVG */}
       <div className="relative rounded-xl overflow-hidden border border-sky-400/15 bg-[#050c19]">
-        <svg viewBox={`0 0 ${width} ${height}`} className="w-full h-auto block select-none">
+        <svg
+          role="img"
+          aria-label="Regional healthcare facility inventory and redistribution map for Facilities A through E"
+          viewBox={`0 0 ${width} ${height}`}
+          className="w-full h-auto block select-none"
+        >
           <defs>
             <pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse">
               <path d="M 24 0 L 0 0 0 24" fill="none" stroke="rgba(56,189,248,0.06)" strokeWidth="0.8" />
@@ -156,10 +161,25 @@ export const NetworkMap: React.FC<NetworkMapProps> = ({
             return (
               <g
                 key={fac.id}
-                className="cursor-pointer"
+                role="button"
+                tabIndex={0}
+                aria-pressed={isSelected}
+                aria-label={`${fac.code} ${fac.name}: ${
+                  fac.status === 'at_risk'
+                    ? `At Risk, ${Math.round(fac.worst_cell.stock)} units of ${fac.worst_cell.medicine_name}`
+                    : `${fac.total_units} total units`
+                }`}
+                className="cursor-pointer focus:outline-none"
                 onClick={() => {
                   setSelectedId(fac.id);
                   onSelectFacility?.(fac.id);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    setSelectedId(fac.id);
+                    onSelectFacility?.(fac.id);
+                  }
                 }}
               >
                 {fac.status !== 'balanced' && (

@@ -106,10 +106,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 text-xs">
           <div className="rounded-xl bg-slate-900/70 border border-slate-800 p-3">
             <div className="flex justify-between mb-1">
-              <span className="text-slate-300">EWMA Smoothing (α)</span>
+              <label htmlFor="setting-ewma" className="text-slate-300">
+                EWMA Smoothing (α)
+              </label>
               <span className="font-mono-num font-bold text-sky-300">{draft.ewma_alpha}</span>
             </div>
             <input
+              id="setting-ewma"
               type="range"
               min={0.1}
               max={0.7}
@@ -122,10 +125,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
           <div className="rounded-xl bg-slate-900/70 border border-slate-800 p-3">
             <div className="flex justify-between mb-1">
-              <span className="text-slate-300">Service Level Z-Score</span>
+              <label htmlFor="setting-zscore" className="text-slate-300">
+                Service Level Z-Score
+              </label>
               <span className="font-mono-num font-bold text-sky-300">{draft.service_level_z}</span>
             </div>
             <input
+              id="setting-zscore"
               type="range"
               min={1.0}
               max={2.5}
@@ -138,10 +144,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
           <div className="rounded-xl bg-slate-900/70 border border-slate-800 p-3">
             <div className="flex justify-between mb-1">
-              <span className="text-slate-300">Stockout Alert Window (days)</span>
+              <label htmlFor="setting-stockout-window" className="text-slate-300">
+                Stockout Alert Window (days)
+              </label>
               <span className="font-mono-num font-bold text-rose-300">{draft.stockout_high_days}d</span>
             </div>
             <input
+              id="setting-stockout-window"
               type="range"
               min={3}
               max={14}
@@ -154,10 +163,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
           <div className="rounded-xl bg-slate-900/70 border border-slate-800 p-3">
             <div className="flex justify-between mb-1">
-              <span className="text-slate-300">Expiry Warning Horizon</span>
+              <label htmlFor="setting-expiry-window" className="text-slate-300">
+                Expiry Warning Horizon
+              </label>
               <span className="font-mono-num font-bold text-amber-300">{draft.expiry_warning_days}d</span>
             </div>
             <input
+              id="setting-expiry-window"
               type="range"
               min={10}
               max={60}
@@ -170,10 +182,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
           <div className="rounded-xl bg-slate-900/70 border border-slate-800 p-3">
             <div className="flex justify-between mb-1">
-              <span className="text-slate-300">Demand Multiplier</span>
+              <label htmlFor="setting-demand-mult" className="text-slate-300">
+                Demand Multiplier
+              </label>
               <span className="font-mono-num font-bold text-emerald-300">{draft.demand_multiplier.toFixed(2)}x</span>
             </div>
             <input
+              id="setting-demand-mult"
               type="range"
               min={0.6}
               max={2.0}
@@ -185,11 +200,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
 
           <div className="rounded-xl bg-slate-900/70 border border-slate-800 p-3 flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <Snowflake className="w-4 h-4 text-sky-400" />
-              <span className="text-slate-200 font-medium">Strict Cold-Chain Routing</span>
-            </div>
+            <label htmlFor="setting-cold-chain" className="flex items-center gap-2 text-slate-200 font-medium cursor-pointer">
+              <Snowflake className="w-4 h-4 text-sky-400" aria-hidden="true" />
+              <span>Strict Cold-Chain Routing</span>
+            </label>
             <input
+              id="setting-cold-chain"
               type="checkbox"
               checked={draft.enforce_cold_chain}
               onChange={(e) => setDraft({ ...draft, enforce_cold_chain: e.target.checked })}

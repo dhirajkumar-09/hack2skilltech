@@ -76,6 +76,12 @@ export function App() {
 
   return (
     <div className="min-h-screen flex flex-col lg:flex-row bg-[#060d1b] text-slate-100">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:px-4 focus:py-2 focus:rounded-xl focus:bg-sky-500 focus:text-slate-950 focus:font-bold focus:text-xs"
+      >
+        Skip to main content
+      </a>
       <Sidebar
         activeTab={activeTab}
         onSelectTab={setActiveTab}
@@ -88,17 +94,29 @@ export function App() {
         busy={busy}
       />
 
-      <main className="flex-1 min-w-0 p-4 md:p-6 lg:p-7 overflow-x-hidden">
+      <main id="main-content" tabIndex={-1} className="flex-1 min-w-0 p-4 md:p-6 lg:p-7 overflow-x-hidden">
         {toast && (
-          <div className="mb-4 px-4 py-2.5 rounded-xl bg-emerald-500/20 border border-emerald-400/45 text-emerald-200 text-xs font-semibold flex items-center justify-between">
+          <div
+            role="status"
+            aria-live="polite"
+            className="mb-4 px-4 py-2.5 rounded-xl bg-emerald-500/20 border border-emerald-400/45 text-emerald-200 text-xs font-semibold flex items-center justify-between"
+          >
             <span>{toast}</span>
-            <button onClick={() => setToast(null)} className="text-emerald-300 hover:text-white cursor-pointer">
+            <button
+              type="button"
+              onClick={() => setToast(null)}
+              className="text-emerald-300 hover:text-white cursor-pointer"
+            >
               Dismiss
             </button>
           </div>
         )}
         {error && (
-          <div className="mb-4 px-4 py-2.5 rounded-xl bg-rose-500/20 border border-rose-400/45 text-rose-200 text-xs font-semibold">
+          <div
+            role="alert"
+            aria-live="assertive"
+            className="mb-4 px-4 py-2.5 rounded-xl bg-rose-500/20 border border-rose-400/45 text-rose-200 text-xs font-semibold"
+          >
             {error}
           </div>
         )}

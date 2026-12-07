@@ -95,6 +95,7 @@ export const PredictionsView: React.FC<PredictionsViewProps> = ({ data, onNaviga
             </div>
             <div className="flex items-center gap-2 text-xs">
               <select
+                aria-label="Select facility for prediction chart"
                 value={facId}
                 onChange={(e) => setFacId(e.target.value)}
                 className="px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-white"
@@ -106,6 +107,7 @@ export const PredictionsView: React.FC<PredictionsViewProps> = ({ data, onNaviga
                 ))}
               </select>
               <select
+                aria-label="Select medicine for prediction chart"
                 value={medId}
                 onChange={(e) => setMedId(e.target.value)}
                 className="px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-white"

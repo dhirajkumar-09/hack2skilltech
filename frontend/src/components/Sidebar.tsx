@@ -100,28 +100,34 @@ export const Sidebar: React.FC<SidebarProps> = ({
               Day {currentDay}
             </span>
             <button
+              type="button"
               onClick={onAdvanceDay}
               disabled={busy}
+              aria-label="Advance simulation by 1 day"
               className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-sky-500/15 text-sky-200 border border-sky-400/30 text-[11px] font-semibold cursor-pointer"
             >
-              <FastForward className="w-3 h-3" /> +1d
+              <FastForward className="w-3 h-3" aria-hidden="true" /> +1d
             </button>
             <button
+              type="button"
               onClick={onOpenCopilot}
+              aria-label="Open AI Supply Copilot"
               className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-indigo-500/25 text-white border border-sky-400/35 text-[11px] font-semibold cursor-pointer"
             >
-              <Bot className="w-3.5 h-3.5 text-sky-300" /> AI
+              <Bot className="w-3.5 h-3.5 text-sky-300" aria-hidden="true" /> AI
             </button>
           </div>
         </div>
 
         {/* Navigation Links */}
-        <nav className="p-2 lg:p-3 flex lg:flex-col gap-1 overflow-x-auto lg:overflow-visible">
+        <nav aria-label="Primary navigation" className="p-2 lg:p-3 flex lg:flex-col gap-1 overflow-x-auto lg:overflow-visible">
           {navItems.map((item) => {
             const active = activeTab === item.id;
             return (
               <button
                 key={item.id}
+                type="button"
+                aria-current={active ? 'page' : undefined}
                 onClick={() => onSelectTab(item.id)}
                 className={`shrink-0 lg:w-full flex items-center justify-between gap-2 px-3 lg:px-3.5 py-2 lg:py-2.5 rounded-xl text-xs lg:text-sm font-medium transition-all cursor-pointer ${
                   active

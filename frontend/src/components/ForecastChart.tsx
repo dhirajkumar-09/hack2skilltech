@@ -112,8 +112,10 @@ export const ForecastChart: React.FC<ForecastChartProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center gap-1.5 bg-slate-900/80 border border-slate-700/80 rounded-lg p-0.5 text-[11px]">
+        <div className="flex items-center gap-1.5 bg-slate-900/80 border border-slate-700/80 rounded-lg p-0.5 text-[11px]" role="group" aria-label="Forecast unit mode">
           <button
+            type="button"
+            aria-pressed={unitMode === 'units'}
             onClick={() => setUnitMode('units')}
             className={`px-2 py-0.5 rounded-md font-medium transition cursor-pointer ${
               unitMode === 'units' ? 'bg-sky-500/25 text-sky-200' : 'text-slate-400 hover:text-white'
@@ -122,6 +124,8 @@ export const ForecastChart: React.FC<ForecastChartProps> = ({
             Units
           </button>
           <button
+            type="button"
+            aria-pressed={unitMode === 'normalized'}
             onClick={() => setUnitMode('normalized')}
             className={`px-2 py-0.5 rounded-md font-medium transition cursor-pointer ${
               unitMode === 'normalized' ? 'bg-sky-500/25 text-sky-200' : 'text-slate-400 hover:text-white'
@@ -140,6 +144,8 @@ export const ForecastChart: React.FC<ForecastChartProps> = ({
             return (
               <button
                 key={line.id}
+                type="button"
+                aria-pressed={isSelected}
                 onClick={() => onSelectMedicine?.(line.id)}
                 className={`flex items-center gap-1.5 text-[11px] font-medium px-2 py-0.5 rounded-full border transition cursor-pointer ${
                   isSelected
@@ -162,6 +168,8 @@ export const ForecastChart: React.FC<ForecastChartProps> = ({
       {/* Interactive SVG Plot */}
       <div className="relative w-full">
         <svg
+          role="img"
+          aria-label="Predictive stockout forecast chart for Medicine X, Medicine Y, and Medicine Z over 14 days"
           viewBox={`0 0 ${width} ${height}`}
           className="w-full h-auto overflow-visible select-none"
           onMouseLeave={() => setHoverDay(null)}

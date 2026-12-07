@@ -178,38 +178,38 @@ class SimulationState(BaseModel):
 
 # Request Payloads
 class TransferDecisionRequest(BaseModel):
-    authorized_by: str = "Dr. Elena Vance (Chief Pharmacist)"
-    notes: Optional[str] = None
+    authorized_by: str = Field(default="Dr. Elena Vance (Chief Pharmacist)", min_length=1, max_length=120)
+    notes: Optional[str] = Field(default=None, max_length=500)
 
 
 class CustomTransferRequest(BaseModel):
-    medicine_id: str
-    from_facility_id: str
-    to_facility_id: str
-    quantity: int = Field(gt=0)
-    authorized_by: str = "Dr. Elena Vance (Chief Pharmacist)"
+    medicine_id: str = Field(min_length=1, max_length=40)
+    from_facility_id: str = Field(min_length=1, max_length=40)
+    to_facility_id: str = Field(min_length=1, max_length=40)
+    quantity: int = Field(gt=0, le=100_000)
+    authorized_by: str = Field(default="Dr. Elena Vance (Chief Pharmacist)", min_length=1, max_length=120)
     execute_immediately: bool = False
 
 
 class PlaceOrderRequest(BaseModel):
-    medicine_id: str
-    target_facility_id: str
-    quantity: int = Field(gt=0)
-    approved_by: str = "Procurement Lead"
+    medicine_id: str = Field(min_length=1, max_length=40)
+    target_facility_id: str = Field(min_length=1, max_length=40)
+    quantity: int = Field(gt=0, le=1_000_000)
+    approved_by: str = Field(default="Procurement Lead", min_length=1, max_length=120)
 
 
 class AdjustBatchRequest(BaseModel):
-    facility_id: str
-    medicine_id: str
-    lot_number: str
-    quantity: float = Field(ge=0)
+    facility_id: str = Field(min_length=1, max_length=40)
+    medicine_id: str = Field(min_length=1, max_length=40)
+    lot_number: str = Field(min_length=1, max_length=64)
+    quantity: float = Field(ge=0, le=1_000_000, allow_inf_nan=False)
     days_until_expiry: int = Field(ge=1, le=730)
 
 
 class LogConsumptionRequest(BaseModel):
-    facility_id: str
-    medicine_id: str
-    units_consumed: float = Field(gt=0)
+    facility_id: str = Field(min_length=1, max_length=40)
+    medicine_id: str = Field(min_length=1, max_length=40)
+    units_consumed: float = Field(gt=0, le=100_000, allow_inf_nan=False)
 
 
 class AdvanceSimulationRequest(BaseModel):
@@ -221,4 +221,4 @@ class ApplyScenarioRequest(BaseModel):
 
 
 class CopilotQueryRequest(BaseModel):
-    question: str
+    question: str = Field(min_length=1, max_length=500)

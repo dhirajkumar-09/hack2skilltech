@@ -101,13 +101,14 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
       {/* Search & Filter Toolbar */}
       <div className="glass-panel rounded-2xl p-3.5 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
         <div className="relative flex-1 max-w-md">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" aria-hidden="true" />
           <input
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
+            aria-label="Filter medicines by name, generic name, SKU, or category"
             placeholder="Filter by medicine, generic name, SKU, or category..."
-            className="w-full pl-9 pr-3 py-2 rounded-xl bg-slate-950/80 border border-slate-700/80 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-sky-400"
+            className="w-full pl-9 pr-3 py-2 rounded-xl bg-slate-950/80 border border-slate-700/80 text-xs text-white placeholder-slate-400 focus:outline-none focus:border-sky-400"
           />
         </div>
 
@@ -269,7 +270,15 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
 
       {/* Receive / Edit Batch Modal */}
       {batchModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 backdrop-blur-xs p-4">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="batch-modal-title"
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') setBatchModal(null);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 backdrop-blur-xs p-4"
+        >
           <form
             onSubmit={async (e) => {
               e.preventDefault();
@@ -284,11 +293,16 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
             }}
             className="glass-panel w-full max-w-md rounded-2xl p-5 space-y-4"
           >
-            <h3 className="text-base font-bold text-white">Receive / Update Medicine Batch</h3>
+            <h3 id="batch-modal-title" className="text-base font-bold text-white">
+              Receive / Update Medicine Batch
+            </h3>
             <div className="grid grid-cols-2 gap-3 text-xs">
               <div>
-                <label className="block text-slate-400 mb-1">Facility</label>
+                <label htmlFor="batch-fac" className="block text-slate-400 mb-1">
+                  Facility
+                </label>
                 <select
+                  id="batch-fac"
                   value={batchModal.facId}
                   onChange={(e) => setBatchModal({ ...batchModal, facId: e.target.value })}
                   className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white"
@@ -301,8 +315,11 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                 </select>
               </div>
               <div>
-                <label className="block text-slate-400 mb-1">Medicine</label>
+                <label htmlFor="batch-med" className="block text-slate-400 mb-1">
+                  Medicine
+                </label>
                 <select
+                  id="batch-med"
                   value={batchModal.medId}
                   onChange={(e) => setBatchModal({ ...batchModal, medId: e.target.value })}
                   className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white"
@@ -315,8 +332,11 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                 </select>
               </div>
               <div>
-                <label className="block text-slate-400 mb-1">Lot Number</label>
+                <label htmlFor="batch-lot" className="block text-slate-400 mb-1">
+                  Lot Number
+                </label>
                 <input
+                  id="batch-lot"
                   type="text"
                   value={lotNumber}
                   onChange={(e) => setLotNumber(e.target.value)}
@@ -325,8 +345,11 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                 />
               </div>
               <div>
-                <label className="block text-slate-400 mb-1">Quantity (units)</label>
+                <label htmlFor="batch-qty" className="block text-slate-400 mb-1">
+                  Quantity (units)
+                </label>
                 <input
+                  id="batch-qty"
                   type="number"
                   min={0}
                   value={batchQty}
@@ -336,8 +359,11 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                 />
               </div>
               <div className="col-span-2">
-                <label className="block text-slate-400 mb-1">Days Until Expiry</label>
+                <label htmlFor="batch-exp" className="block text-slate-400 mb-1">
+                  Days Until Expiry
+                </label>
                 <input
+                  id="batch-exp"
                   type="number"
                   min={1}
                   max={730}
@@ -370,7 +396,15 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
 
       {/* Log Consumption Modal */}
       {consumeModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 backdrop-blur-xs p-4">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="consume-modal-title"
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') setConsumeModal(null);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 backdrop-blur-xs p-4"
+        >
           <form
             onSubmit={async (e) => {
               e.preventDefault();
@@ -383,11 +417,16 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
             }}
             className="glass-panel w-full max-w-md rounded-2xl p-5 space-y-4"
           >
-            <h3 className="text-base font-bold text-white">Log Clinical Dispensing Event</h3>
+            <h3 id="consume-modal-title" className="text-base font-bold text-white">
+              Log Clinical Dispensing Event
+            </h3>
             <div className="space-y-3 text-xs">
               <div>
-                <label className="block text-slate-400 mb-1">Facility</label>
+                <label htmlFor="consume-fac" className="block text-slate-400 mb-1">
+                  Facility
+                </label>
                 <select
+                  id="consume-fac"
                   value={consumeModal.facId}
                   onChange={(e) => setConsumeModal({ ...consumeModal, facId: e.target.value })}
                   className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white"
@@ -400,8 +439,11 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                 </select>
               </div>
               <div>
-                <label className="block text-slate-400 mb-1">Medicine</label>
+                <label htmlFor="consume-med" className="block text-slate-400 mb-1">
+                  Medicine
+                </label>
                 <select
+                  id="consume-med"
                   value={consumeModal.medId}
                   onChange={(e) => setConsumeModal({ ...consumeModal, medId: e.target.value })}
                   className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white"
@@ -414,8 +456,11 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                 </select>
               </div>
               <div>
-                <label className="block text-slate-400 mb-1">Units Dispensed</label>
+                <label htmlFor="consume-units" className="block text-slate-400 mb-1">
+                  Units Dispensed
+                </label>
                 <input
+                  id="consume-units"
                   type="number"
                   min={0.5}
                   step={0.5}

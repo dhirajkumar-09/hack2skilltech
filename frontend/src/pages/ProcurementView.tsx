@@ -31,10 +31,14 @@ export const ProcurementView: React.FC<ProcurementViewProps> = ({
           </p>
         </div>
         <div className="flex items-center gap-2 text-xs">
-          <span className="text-slate-400">Approving Lead:</span>
+          <label htmlFor="procurement-approver" className="text-slate-400">
+            Approving Lead:
+          </label>
           <input
+            id="procurement-approver"
             type="text"
             value={approver}
+            maxLength={120}
             onChange={(e) => setApprover(e.target.value)}
             className="px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-white w-56"
           />
@@ -87,10 +91,14 @@ export const ProcurementView: React.FC<ProcurementViewProps> = ({
                   {po.status === 'recommended' && (
                     <>
                       <div className="flex items-center gap-1.5 bg-slate-950 border border-slate-700 rounded-xl px-2.5 py-1.5 text-xs">
-                        <span className="text-slate-400">Qty:</span>
+                        <label htmlFor={`po-qty-${po.id}`} className="text-slate-400">
+                          Qty:
+                        </label>
                         <input
+                          id={`po-qty-${po.id}`}
                           type="number"
                           min={med?.min_order_qty ?? 10}
+                          max={1000000}
                           step={med?.pack_size ?? 10}
                           value={qtyValue}
                           onChange={(e) =>
