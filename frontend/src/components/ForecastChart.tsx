@@ -98,7 +98,7 @@ export const ForecastChart: React.FC<ForecastChartProps> = ({
   const markerY = yForVal(0);
 
   return (
-    <div className="glass-panel rounded-2xl p-4 flex flex-col justify-between h-full">
+    <div className="glass-panel rounded-2xl p-4 flex flex-col justify-start gap-3 h-full">
       <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
         <div className="flex items-center gap-2">
           <div className="w-7 h-7 rounded-lg bg-sky-500/15 border border-sky-400/30 flex items-center justify-center text-sky-400">

@@ -50,7 +50,7 @@ export const NetworkMap: React.FC<NetworkMapProps> = ({
   const toY = (my: number) => 24 + (my / 100) * (height - 48);
 
   return (
-    <div className="glass-panel rounded-2xl p-4 flex flex-col justify-between h-full">
+    <div className="glass-panel rounded-2xl p-4 flex flex-col justify-start gap-3 h-full">
       <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
         <div className="flex items-center gap-2">
           <div className="w-7 h-7 rounded-lg bg-sky-500/15 border border-sky-400/30 flex items-center justify-center text-sky-400 shrink-0">
