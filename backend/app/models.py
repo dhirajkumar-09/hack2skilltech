@@ -226,4 +226,4 @@ class CopilotQueryRequest(BaseModel):
 
 class ConfigureAIRequest(BaseModel):
     api_key: str = Field(min_length=10, max_length=256)
-    model: Optional[str] = Field(default="gemini-2.5-flash", min_length=3, max_length=64)
+    model: Optional[str] = Field(default="qwen/qwen3.8-27b", min_length=3, max_length=64)

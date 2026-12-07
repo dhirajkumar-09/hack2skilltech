@@ -168,7 +168,7 @@ def test_full_api_workflow_with_test_client() -> None:
     assert res_reset.status_code == 200
 
 
-def test_inventory_mutations_scenarios_and_settings(isolated_store: SupplyStore) -> None:
+def test_inventory_mutations_scenarios_and_settings(isolated_store: SupplyStore, monkeypatch: pytest.MonkeyPatch) -> None:
     # 1. Batch adjustment & dispensing FEFO
     base = isolated_store.get_dashboard_payload()
     med_x_a = next(r for r in base["inventory_matrix"] if r["id"] == "MED-X")["facilities"]["FAC-A"]["stock"]
@@ -228,7 +228,9 @@ def test_inventory_mutations_scenarios_and_settings(isolated_store: SupplyStore)
     )
     assert unblocked["feasible"] is True
 
-    # 5. Copilot handles single-medicine, single-facility, shorthand, and greeting queries cleanly
+    # 5. Local deterministic Copilot fallback handles single-medicine, single-facility, shorthand, and greeting queries cleanly
+    for env_var in ("LLM_API_KEY", "GROQ_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY"):
+        monkeypatch.setenv(env_var, "")
     isolated_store.reset_baseline()
     med_only = isolated_store.ask_copilot("tell me about med x")
     assert "Regional Stock Breakdown" in med_only["answer"]

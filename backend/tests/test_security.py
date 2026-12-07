@@ -143,7 +143,8 @@ def test_ai_status_masks_key_and_supports_live_gemini_and_fallback(monkeypatch, 
         def json(self) -> dict:
             return {"candidates": [{"content": {"parts": [{"text": "Gemini grounded insight: transfer 35 units."}]}}]}
 
-    monkeypatch.setenv("GEMINI_API_KEY", "AQ.FakeTestKey123456")
+    monkeypatch.setenv("LLM_API_KEY", "AQ.FakeTestKey123456")
+    monkeypatch.setenv("LLM_MODEL", "gemini-2.5-flash")
     monkeypatch.setattr(llm.httpx, "post", lambda *args, **kwargs: FakeResp())
 
     res_live = client.post("/api/copilot/ask", json={"question": "Why is Facility A at risk?"})
@@ -151,15 +152,16 @@ def test_ai_status_masks_key_and_supports_live_gemini_and_fallback(monkeypatch, 
     assert res_live.json()["engine_source"] == "gemini_live"
     assert "Gemini grounded insight" in res_live.json()["answer"]
 
-    # Mock save_gemini_key to isolated temp .env file
+    # Mock save_gemini_key to isolated temp .env file and restore env cleanly
+    monkeypatch.setenv("LLM_API_KEY", "AQ.AnotherTestKey7890")
     saved = llm.save_gemini_key("AQ.AnotherTestKey7890", "gemini-2.5-flash", env_path=tmp_path / ".env")
     assert saved["connected"] is True
     assert "AQ.Anot..." in saved["masked_key"]
 
     # Multi-provider prefix detection (including mismatched model override safety)
-    assert llm._detect_provider("gsk_test123", "gpt-4o-mini") == ("groq", "llama-3.3-70b-versatile")
+    assert llm._detect_provider("gsk_test123", "gpt-4o-mini") == ("groq", "qwen/qwen3.8-27b")
     assert llm._detect_provider("sk-or-test123", "gemini-2.5-flash") == ("openrouter", "google/gemini-2.0-flash-001")
-    assert llm._detect_provider("sk-proj-test123", "llama-3.3-70b-versatile") == ("openai", "gpt-4o-mini")
+    assert llm._detect_provider("sk-proj-test123", "qwen/qwen3.8-27b") == ("openai", "gpt-4o-mini")
     assert llm._detect_provider("AIzaSyTest123", "gpt-4o-mini") == ("gemini", "gemini-2.5-flash")
 
 

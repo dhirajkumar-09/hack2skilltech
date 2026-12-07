@@ -20,7 +20,7 @@ const TAB_TITLES: Record<NavTab, string> = {
   redistribution: 'Smart Resource Redistribution',
   procurement: 'Intelligent Procurement Planning',
   reports: 'Executive Reports & Audit Trail',
-  settings: 'AI Calibration, Gemini Key & Scenario Lab',
+  settings: 'AI Calibration, LLM Key & Scenario Lab',
 };
 
 export function App() {
@@ -243,7 +243,7 @@ export function App() {
               setAiStatus(status);
               if (status.connected) {
                 setError(null);
-                showToast(`Gemini API connected (${status.model})!`);
+                showToast(`Live AI connected (${status.model})!`);
               } else {
                 setError(status.message);
               }

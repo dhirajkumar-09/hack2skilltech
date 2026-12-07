@@ -25,7 +25,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 }) => {
   const [draft, setDraft] = useState<EngineSettings>(data.settings);
   const [apiKeyInput, setApiKeyInput] = useState('');
-  const [modelInput, setModelInput] = useState(aiStatus?.model ?? 'gemini-2.5-flash');
+  const [modelInput, setModelInput] = useState(
+    aiStatus?.model ? aiStatus.model.split(':').pop() || 'qwen/qwen3.8-27b' : 'qwen/qwen3.8-27b'
+  );
   const [aiBusy, setAiBusy] = useState(false);
 
   const scenarios: {
@@ -63,9 +65,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   return (
     <div className="space-y-5">
       <div>
-        <h2 className="text-xl font-extrabold text-white">AI Engine Calibration, Gemini Key & Scenario Lab</h2>
+        <h2 className="text-xl font-extrabold text-white">AI Engine Calibration, LLM Key & Scenario Lab</h2>
         <p className="text-xs text-slate-400 mt-0.5">
-          Configure server-side Gemini API integration, tune forecasting parameters, and run live stress-test scenarios.
+          Configure server-side LLM API integration (Groq, OpenRouter, OpenAI, or Gemini), tune forecasting parameters, and run scenarios.
         </p>
       </div>
 
@@ -145,7 +147,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 const v = e.target.value;
                 setApiKeyInput(v);
                 const t = v.trim();
-                if (t.startsWith('gsk_')) setModelInput('llama-3.3-70b-versatile');
+                if (t.startsWith('gsk_')) setModelInput('qwen/qwen3.8-27b');
                 else if (t.startsWith('sk-or-')) setModelInput('google/gemini-2.0-flash-001');
                 else if (t.startsWith('sk-')) setModelInput('gpt-4o-mini');
                 else if (t.startsWith('AIza')) setModelInput('gemini-2.5-flash');
@@ -164,6 +166,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               onChange={(e) => setModelInput(e.target.value)}
               className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white"
             >
+              <option value="qwen/qwen3.8-27b">qwen/qwen3.8-27b (Groq)</option>
+              <option value="openai/gpt-oss-120b">openai/gpt-oss-120b (Groq)</option>
+              <option value="openai/gpt-oss-20b">openai/gpt-oss-20b (Groq)</option>
               <option value="llama-3.3-70b-versatile">llama-3.3-70b-versatile (Groq)</option>
               <option value="google/gemini-2.0-flash-001">google/gemini-2.0-flash-001 (OpenRouter)</option>
               <option value="gpt-4o-mini">gpt-4o-mini (OpenAI)</option>
