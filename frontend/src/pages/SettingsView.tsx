@@ -109,7 +109,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             )}
             <div className="space-y-0.5">
               <div className="font-bold">
-                Mode: {aiStatus.connected ? `Live Gemini (${aiStatus.model})` : 'Local Grounded Fallback Active'}
+                Mode: {aiStatus.connected ? `Live AI (${aiStatus.model})` : 'Local Grounded Fallback Active'}
                 {aiStatus.masked_key && (
                   <span className="ml-2 font-mono-num text-[11px] opacity-85">Key: {aiStatus.masked_key}</span>
                 )}
@@ -135,20 +135,28 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         >
           <div className="md:col-span-6">
             <label htmlFor="gemini-api-key-input" className="block text-slate-400 mb-1">
-              Update API Key (Gemini `AIza...`, Groq `gsk_...`, or OpenAI `sk-...`)
+              Update API Key (Groq `gsk_...`, OpenRouter `sk-or-...`, OpenAI `sk-...`, or Gemini `AIza...`)
             </label>
             <input
               id="gemini-api-key-input"
               type="password"
               value={apiKeyInput}
-              onChange={(e) => setApiKeyInput(e.target.value)}
-              placeholder="Paste active Gemini, Groq, or OpenAI key..."
+              onChange={(e) => {
+                const v = e.target.value;
+                setApiKeyInput(v);
+                const t = v.trim();
+                if (t.startsWith('gsk_')) setModelInput('llama-3.3-70b-versatile');
+                else if (t.startsWith('sk-or-')) setModelInput('google/gemini-2.0-flash-001');
+                else if (t.startsWith('sk-')) setModelInput('gpt-4o-mini');
+                else if (t.startsWith('AIza')) setModelInput('gemini-2.5-flash');
+              }}
+              placeholder="Paste active Groq, OpenRouter, OpenAI, or Gemini key..."
               className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white font-mono-num"
             />
           </div>
           <div className="md:col-span-3">
             <label htmlFor="gemini-model-select" className="block text-slate-400 mb-1">
-              Preferred Model
+              Preferred Model (Auto-matched)
             </label>
             <select
               id="gemini-model-select"
@@ -156,10 +164,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               onChange={(e) => setModelInput(e.target.value)}
               className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white"
             >
-              <option value="gemini-2.5-flash">gemini-2.5-flash</option>
-              <option value="gemini-2.5-pro">gemini-2.5-pro</option>
               <option value="llama-3.3-70b-versatile">llama-3.3-70b-versatile (Groq)</option>
+              <option value="google/gemini-2.0-flash-001">google/gemini-2.0-flash-001 (OpenRouter)</option>
               <option value="gpt-4o-mini">gpt-4o-mini (OpenAI)</option>
+              <option value="gemini-2.5-flash">gemini-2.5-flash (Gemini)</option>
+              <option value="gemini-2.5-pro">gemini-2.5-pro (Gemini)</option>
             </select>
           </div>
           <div className="md:col-span-3 flex items-end">

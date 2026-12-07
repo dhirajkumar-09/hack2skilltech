@@ -156,10 +156,11 @@ def test_ai_status_masks_key_and_supports_live_gemini_and_fallback(monkeypatch, 
     assert saved["connected"] is True
     assert "AQ.Anot..." in saved["masked_key"]
 
-    # Multi-provider prefix detection
-    assert llm._detect_provider("gsk_test123", "gemini-2.5-flash") == ("groq", "llama-3.3-70b-versatile")
-    assert llm._detect_provider("sk-proj-test123", "gemini-2.5-flash") == ("openai", "gpt-4o-mini")
-    assert llm._detect_provider("AIzaSyTest123", "gemini-2.5-flash") == ("gemini", "gemini-2.5-flash")
+    # Multi-provider prefix detection (including mismatched model override safety)
+    assert llm._detect_provider("gsk_test123", "gpt-4o-mini") == ("groq", "llama-3.3-70b-versatile")
+    assert llm._detect_provider("sk-or-test123", "gemini-2.5-flash") == ("openrouter", "google/gemini-2.0-flash-001")
+    assert llm._detect_provider("sk-proj-test123", "llama-3.3-70b-versatile") == ("openai", "gpt-4o-mini")
+    assert llm._detect_provider("AIzaSyTest123", "gpt-4o-mini") == ("gemini", "gemini-2.5-flash")
 
 
 def test_allowed_origins_builder_ignores_wildcard_and_adds_render_url(monkeypatch) -> None:  # type: ignore[no-untyped-def]

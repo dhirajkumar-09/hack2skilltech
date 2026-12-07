@@ -62,19 +62,20 @@ def save_gemini_key(api_key: str, model: str | None = None, env_path: Path = ENV
 
 
 def _detect_provider(key: str, requested_model: str | None = None) -> tuple[str, str]:
-    """Detect LLM provider from key prefix and select a sensible default model."""
+    """Detect LLM provider from key prefix and pick a provider-compatible model."""
     k = key.strip()
+    req = (requested_model or "").strip()
     if k.startswith("gsk_"):
-        model = requested_model if requested_model and not requested_model.startswith("gemini") else "llama-3.3-70b-versatile"
-        return "groq", model
+        valid = req.startswith(("llama", "mixtral", "gemma", "qwen", "deepseek"))
+        return "groq", req if valid else "llama-3.3-70b-versatile"
     if k.startswith("sk-or-"):
-        model = requested_model if requested_model and not requested_model.startswith("gemini") else "google/gemini-2.0-flash-001"
-        return "openrouter", model
+        valid = "/" in req
+        return "openrouter", req if valid else "google/gemini-2.0-flash-001"
     if k.startswith("sk-"):
-        model = requested_model if requested_model and not requested_model.startswith("gemini") else "gpt-4o-mini"
-        return "openai", model
-    model = requested_model or DEFAULT_MODEL
-    return "gemini", model
+        valid = req.startswith(("gpt-", "o1", "o3", "o4"))
+        return "openai", req if valid else "gpt-4o-mini"
+    valid = req.startswith("gemini-")
+    return "gemini", req if valid else DEFAULT_MODEL
 
 
 def _call_provider(key: str, model: str, system_prompt: str | None, user_prompt: str, max_tokens: int = 420) -> tuple[int, str | None, str]:

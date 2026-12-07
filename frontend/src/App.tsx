@@ -131,7 +131,7 @@ export function App() {
               >
                 <Sparkles className="w-3 h-3" aria-hidden="true" />
                 <span>
-                  {aiStatus.connected ? `Gemini Live (${aiStatus.model})` : 'Local AI Engine Active'}
+                  {aiStatus.connected ? `Live AI (${aiStatus.model})` : 'Local AI Engine Active'}
                 </span>
               </button>
             )}
