@@ -228,3 +228,16 @@ def test_inventory_mutations_scenarios_and_settings(isolated_store: SupplyStore)
     )
     assert unblocked["feasible"] is True
 
+    # 5. Copilot handles single-medicine, single-facility, shorthand, and greeting queries cleanly
+    isolated_store.reset_baseline()
+    med_only = isolated_store.ask_copilot("tell me about med x")
+    assert "Regional Stock Breakdown" in med_only["answer"]
+    assert "Facility A" in med_only["answer"]
+
+    fac_only = isolated_store.ask_copilot("check fac b status")
+    assert "Facility B" in fac_only["answer"]
+
+    hello = isolated_store.ask_copilot("hello, what should i do?")
+    assert "Top Priority Action" in hello["answer"]
+
+

@@ -11,6 +11,7 @@ Implements:
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import dataclass
 from typing import Optional
 
@@ -937,19 +938,35 @@ def answer_copilot_question(
     fac_map = {f.id: f for f in state.facilities}
     med_map = {m.id: m for m in state.medicines}
 
-    # Match mentioned medicine or facility
+    # Match medicine (full name, generic name, ID, or shorthand like "med x")
     matched_med = next(
         (m for m in state.medicines if m.display_name.lower() in q or m.generic_name.lower() in q or m.id.lower() in q),
         None,
     )
+    if not matched_med:
+        for letter in ("x", "y", "z"):
+            if re.search(rf"\bmed(?:icine)?\s*{letter}\b", q):
+                matched_med = med_map.get(f"MED-{letter.upper()}")
+                break
+
+    # Match facility (code, name, ID, or shorthand like "fac a")
     matched_fac = next(
         (f for f in state.facilities if f.code.lower() in q or f.name.lower() in q or f.id.lower() in q),
         None,
     )
+    if not matched_fac:
+        for letter in ("a", "b", "c", "d", "e"):
+            if re.search(rf"\bfac(?:ility)?\s*{letter}\b", q):
+                matched_fac = fac_map.get(f"FAC-{letter.upper()}")
+                break
 
     if matched_med and matched_fac:
         cell = analyses[(matched_fac.id, matched_med.id)]
-        rel_trf = [p for p in proposals if p.medicine_id == matched_med.id and (p.to_facility_id == matched_fac.id or p.from_facility_id == matched_fac.id)]
+        rel_trf = [
+            p
+            for p in proposals
+            if p.medicine_id == matched_med.id and (p.to_facility_id == matched_fac.id or p.from_facility_id == matched_fac.id)
+        ]
         rel_po = [p for p in po_recs if p.medicine_id == matched_med.id]
         answer = (
             f"**{matched_med.display_name} ({matched_med.generic_name}) at {matched_fac.code} — {matched_fac.name}:**\n"
@@ -966,6 +983,64 @@ def answer_copilot_question(
             "answer": answer,
             "highlights": [f"Risk: {cell.risk_level.upper()}", f"DoS: {cell.days_until_stockout:.1f}d", f"Stock: {cell.usable_stock:.0f}"],
             "suggested_route": "/predictions",
+        }
+
+    # Single-medicine network breakdown across all 5 facilities
+    if matched_med:
+        cells = [analyses[(f.id, matched_med.id)] for f in state.facilities]
+        cells_sorted = sorted(cells, key=lambda c: c.days_until_stockout)
+        lines = [
+            f"- **{fac_map[c.facility_id].code}**: {c.usable_stock:.0f} {matched_med.unit_label} "
+            f"({c.avg_daily_demand:.2f}/day · **{c.days_until_stockout:.1f}d** · `{c.risk_level.upper()}`"
+            + (f" · {c.projected_waste_units:.0f}u exp risk)" if c.projected_waste_units > 1 else ")")
+            for c in cells_sorted
+        ]
+        rel_trf = [p for p in proposals if p.medicine_id == matched_med.id]
+        rel_po = [p for p in po_recs if p.medicine_id == matched_med.id]
+        extra = ""
+        if rel_trf:
+            extra += f"\n**Recommended Transfer:** {rel_trf[0].explanation}"
+        if rel_po:
+            extra += f"\n**Recommended Procurement:** {rel_po[0].explanation}"
+        return {
+            "answer": f"**{matched_med.display_name} ({matched_med.generic_name}) — Regional Stock Breakdown:**\n"
+            + "\n".join(lines)
+            + extra,
+            "highlights": [
+                f"Lowest: {fac_map[cells_sorted[0].facility_id].code} ({cells_sorted[0].days_until_stockout:.1f}d)",
+                f"Total: {sum(c.usable_stock for c in cells):.0f} {matched_med.unit_label}",
+            ],
+            "suggested_route": "/inventory",
+        }
+
+    # Single-facility status breakdown
+    if matched_fac:
+        f_cells = sorted([analyses[(matched_fac.id, m.id)] for m in state.medicines], key=lambda c: c.days_until_stockout)
+        at_risk_here = [c for c in f_cells if c.days_until_stockout <= 10.0]
+        exp_here = [a for a in expiry_alerts if a["facility_id"] == matched_fac.id and float(a["projected_waste_units"]) > 0]
+        in_trf = [p for p in proposals if p.to_facility_id == matched_fac.id]
+        out_trf = [p for p in proposals if p.from_facility_id == matched_fac.id]
+        lines = [
+            f"- **{med_map[c.medicine_id].display_name}**: {c.usable_stock:.0f} {med_map[c.medicine_id].unit_label} "
+            f"(**{c.days_until_stockout:.1f}d** · `{c.risk_level.upper()}`)"
+            for c in (at_risk_here[:4] if at_risk_here else f_cells[:3])
+        ]
+        summary_note = ""
+        if in_trf:
+            summary_note += f"\n**Inbound Rescue:** {in_trf[0].explanation}"
+        if out_trf:
+            summary_note += f"\n**Surplus Donor Move:** {out_trf[0].explanation}"
+        if exp_here:
+            summary_note += f"\n**Expiry Watch:** {exp_here[0]['projected_waste_units']:.0f}u of {exp_here[0]['medicine_name']} ({exp_here[0]['lot_number']}) expires in {exp_here[0]['days_until_expiry']}d."
+        return {
+            "answer": f"**{matched_fac.code} — {matched_fac.name} ({matched_fac.region}):**\n"
+            + "\n".join(lines)
+            + summary_note,
+            "highlights": [
+                f"{len(at_risk_here)} SKU alerts",
+                f"Lowest: {f_cells[0].days_until_stockout:.1f}d",
+            ],
+            "suggested_route": "/inventory",
         }
 
     if "expir" in q or "waste" in q or "fefo" in q:
@@ -1019,6 +1094,20 @@ def answer_copilot_question(
         return {
             "answer": f"**Smart Redistribution Matches ({len(proposals)} proposals):**\n" + "\n".join(lines),
             "highlights": [f"{len(proposals)} active proposals", f"Saves ${sum(p.value_saved for p in proposals):,.0f}"],
+            "suggested_route": "/redistribution",
+        }
+
+    if any(tok in q for tok in ("why", "reason", "cause", "action", "recommend", "kya", "help", "hi", "hello")):
+        top_trf = proposals[0].explanation if proposals else "All facilities are currently balanced."
+        top_po = po_recs[0].explanation if po_recs else "No immediate procurement required."
+        return {
+            "answer": (
+                f"**AI Supply Decision Guidance (Day {state.current_day}):**\n"
+                f"- **Top Priority Action:** {top_trf}\n"
+                f"- **Next Procurement Priority:** {top_po}\n"
+                f"- **Ask me specifically** about any medicine (`Medicine X`, `Medicine Y`, `Insulin`), facility (`Facility A`–`Facility E`), `expiry risks`, or `transfer plans`."
+            ),
+            "highlights": [f"{len(proposals)} transfers ready", f"{len(po_recs)} PO plans"],
             "suggested_route": "/redistribution",
         }
 

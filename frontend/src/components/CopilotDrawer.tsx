@@ -16,6 +16,7 @@ interface ChatMessage {
   suggestedRoute?: string;
   engineSource?: string;
   model?: string;
+  fallbackReason?: string;
 }
 
 const PRESET_PROMPTS = [
@@ -86,6 +87,7 @@ export const CopilotDrawer: React.FC<CopilotDrawerProps> = ({ open, onClose, onN
           suggestedRoute: res.suggested_route,
           engineSource: res.engine_source,
           model: res.model,
+          fallbackReason: res.fallback_reason,
         },
       ]);
     } catch {
@@ -155,7 +157,7 @@ export const CopilotDrawer: React.FC<CopilotDrawerProps> = ({ open, onClose, onN
                 }`}
               >
                 {m.role === 'assistant' && m.engineSource && (
-                  <div className="mb-1.5 flex items-center gap-1.5 text-[10px]">
+                  <div className="mb-1.5 flex flex-wrap items-center justify-between gap-1.5 text-[10px]">
                     <span
                       className={`px-1.5 py-0.5 rounded border font-mono-num ${
                         m.engineSource === 'gemini_live'
@@ -167,6 +169,19 @@ export const CopilotDrawer: React.FC<CopilotDrawerProps> = ({ open, onClose, onN
                         ? `Gemini Live · ${m.model ?? 'gemini-2.5-flash'}`
                         : 'Local Grounded Engine'}
                     </span>
+                    {m.engineSource === 'local_fallback' && m.fallbackReason && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onNavigate('settings');
+                          onClose();
+                        }}
+                        className="text-amber-300 hover:text-amber-200 underline cursor-pointer"
+                        title={m.fallbackReason}
+                      >
+                        Gemini Key Rejected → Update in Settings
+                      </button>
+                    )}
                   </div>
                 )}
                 {m.text.split('\n').map((line, i) => (
