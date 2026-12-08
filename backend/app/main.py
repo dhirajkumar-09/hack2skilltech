@@ -2,11 +2,17 @@
 
 from __future__ import annotations
 
+from collections import deque
 from collections.abc import Awaitable, Callable
+import hmac
+import logging
 import os
 from pathlib import Path
+import threading
+import time
+from typing import Annotated
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, Header, HTTPException, Path as FastAPIPath, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -60,20 +66,67 @@ app.add_middleware(
 )
 
 
+LOGGER = logging.getLogger("medsupply.api")
+SAFE_ID_REGEX = r"^[A-Za-z0-9_-]{1,40}$"
+SafeIdPath = Annotated[str, FastAPIPath(pattern=SAFE_ID_REGEX)]
+
+
+class _SlidingRateLimiter:
+    """Thread-safe per-IP sliding-window rate limiter for AI endpoints."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._hits: dict[tuple[str, str], deque[float]] = {}
+
+    def allow(self, client_ip: str, bucket: str, limit: int, window_seconds: float = 60.0) -> bool:
+        now = time.monotonic()
+        cutoff = now - window_seconds
+        key = (client_ip, bucket)
+        with self._lock:
+            q = self._hits.setdefault(key, deque())
+            while q and q[0] < cutoff:
+                q.popleft()
+            if len(q) >= limit:
+                return False
+            q.append(now)
+            return True
+
+    def reset(self) -> None:
+        with self._lock:
+            self._hits.clear()
+
+
+rate_limiter = _SlidingRateLimiter()
+
+
 @app.middleware("http")
-async def add_security_headers(
+async def add_security_headers_and_limits(
     request: Request,
     call_next: Callable[[Request], Awaitable[Response]],
 ) -> Response:
+    client_ip = request.client.host if request.client else "unknown"
+    path = request.url.path
+    if path == "/api/copilot/ask" and not rate_limiter.allow(client_ip, "copilot", limit=40):
+        return JSONResponse(status_code=429, content={"detail": "Rate limit exceeded"}, headers={"Retry-After": "60"})
+    if path in ("/api/ai/configure", "/api/ai/status") and not rate_limiter.allow(client_ip, "ai_admin", limit=20):
+        return JSONResponse(status_code=429, content={"detail": "Rate limit exceeded"}, headers={"Retry-After": "60"})
+
     response = await call_next(request)
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
-    response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+    response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+    response.headers["Cross-Origin-Opener-Policy"] = "same-origin"
+    response.headers["Cross-Origin-Resource-Policy"] = "same-origin"
+    response.headers["X-Permitted-Cross-Domain-Policies"] = "none"
+    if request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https":
+        response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+    if path.startswith("/api/"):
+        response.headers["Cache-Control"] = "no-store"
     response.headers["Content-Security-Policy"] = (
         "default-src 'self'; "
         "script-src 'self'; "
-        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+        "style-src 'self' https://fonts.googleapis.com; "
         "font-src 'self' https://fonts.gstatic.com; "
         "img-src 'self' data:; "
         "connect-src 'self'; "
@@ -83,6 +136,12 @@ async def add_security_headers(
         "form-action 'self'"
     )
     return response
+
+
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
+    LOGGER.exception("Unhandled error on %s", request.url.path)
+    return JSONResponse(status_code=500, content={"detail": "Internal server error"})
 
 store = SupplyStore()
 
@@ -98,7 +157,7 @@ def get_dashboard() -> dict:
 
 
 @app.get("/api/predictions/{facility_id}/{medicine_id}")
-def get_prediction_detail(facility_id: str, medicine_id: str) -> dict:
+def get_prediction_detail(facility_id: SafeIdPath, medicine_id: SafeIdPath) -> dict:
     try:
         return store.get_predictions_detail(facility_id, medicine_id)
     except KeyError as exc:
@@ -106,7 +165,7 @@ def get_prediction_detail(facility_id: str, medicine_id: str) -> dict:
 
 
 @app.post("/api/transfers/{transfer_id}/approve")
-def approve_transfer(transfer_id: str, req: TransferDecisionRequest) -> dict:
+def approve_transfer(transfer_id: SafeIdPath, req: TransferDecisionRequest) -> dict:
     try:
         return store.approve_transfer(transfer_id, req)
     except KeyError as exc:
@@ -114,7 +173,7 @@ def approve_transfer(transfer_id: str, req: TransferDecisionRequest) -> dict:
 
 
 @app.post("/api/transfers/{transfer_id}/complete")
-def complete_transfer(transfer_id: str) -> dict:
+def complete_transfer(transfer_id: SafeIdPath) -> dict:
     try:
         return store.complete_transfer(transfer_id)
     except KeyError as exc:
@@ -122,7 +181,7 @@ def complete_transfer(transfer_id: str) -> dict:
 
 
 @app.post("/api/transfers/{transfer_id}/reject")
-def reject_transfer(transfer_id: str, req: TransferDecisionRequest) -> dict:
+def reject_transfer(transfer_id: SafeIdPath, req: TransferDecisionRequest) -> dict:
     try:
         return store.reject_transfer(transfer_id, req)
     except KeyError as exc:
@@ -148,7 +207,7 @@ def place_order(req: PlaceOrderRequest) -> dict:
 
 
 @app.post("/api/procurement/{po_id}/receive")
-def receive_order(po_id: str) -> dict:
+def receive_order(po_id: SafeIdPath) -> dict:
     try:
         return store.receive_order(po_id)
     except KeyError as exc:
@@ -202,7 +261,15 @@ def get_ai_status() -> dict:
 
 
 @app.post("/api/ai/configure")
-def configure_ai(req: ConfigureAIRequest) -> dict:
+def configure_ai(
+    req: ConfigureAIRequest,
+    x_admin_token: str | None = Header(default=None),
+) -> dict:
+    if os.environ.get("READONLY_AI_CONFIG", "").lower() == "true":
+        raise HTTPException(status_code=403, detail="Runtime AI key configuration is disabled")
+    expected_token = os.environ.get("MEDSUPPLY_ADMIN_TOKEN", "").strip()
+    if expected_token and not hmac.compare_digest(x_admin_token or "", expected_token):
+        raise HTTPException(status_code=403, detail="Invalid or missing admin token")
     return save_gemini_key(req.api_key, req.model)
 
 

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   X,
   ShieldAlert,
@@ -29,15 +29,30 @@ export const DecisionModal: React.FC<DecisionModalProps> = ({
   busy,
 }) => {
   const [actor, setActor] = useState('Dr. Elena Vance (Chief Pharmacist)');
+  const closeBtnRef = useRef<HTMLButtonElement | null>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  const isOpen = Boolean(recommendation);
 
   useEffect(() => {
-    if (!recommendation) return;
+    onCloseRef.current = onClose;
+  }, [onClose]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    previousFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    closeBtnRef.current?.focus();
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') onCloseRef.current();
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [recommendation, onClose]);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      if (previousFocusRef.current?.isConnected) {
+        previousFocusRef.current.focus();
+      }
+    };
+  }, [isOpen]);
 
   if (!recommendation) return null;
 
@@ -97,6 +112,7 @@ export const DecisionModal: React.FC<DecisionModalProps> = ({
             </div>
           </div>
           <button
+            ref={closeBtnRef}
             type="button"
             onClick={onClose}
             aria-label="Close decision modal"

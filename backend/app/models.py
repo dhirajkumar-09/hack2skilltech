@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
-from typing import Literal, Optional
+from typing import Annotated, Literal, Optional
 from pydantic import BaseModel, Field
+
+EntityId = Annotated[str, Field(min_length=1, max_length=40, pattern=r"^[A-Za-z0-9_-]+$")]
 
 
 RiskLevel = Literal["critical", "high", "moderate", "healthy"]
@@ -183,32 +185,32 @@ class TransferDecisionRequest(BaseModel):
 
 
 class CustomTransferRequest(BaseModel):
-    medicine_id: str = Field(min_length=1, max_length=40)
-    from_facility_id: str = Field(min_length=1, max_length=40)
-    to_facility_id: str = Field(min_length=1, max_length=40)
+    medicine_id: EntityId
+    from_facility_id: EntityId
+    to_facility_id: EntityId
     quantity: int = Field(gt=0, le=100_000)
     authorized_by: str = Field(default="Dr. Elena Vance (Chief Pharmacist)", min_length=1, max_length=120)
     execute_immediately: bool = False
 
 
 class PlaceOrderRequest(BaseModel):
-    medicine_id: str = Field(min_length=1, max_length=40)
-    target_facility_id: str = Field(min_length=1, max_length=40)
+    medicine_id: EntityId
+    target_facility_id: EntityId
     quantity: int = Field(gt=0, le=1_000_000)
     approved_by: str = Field(default="Procurement Lead", min_length=1, max_length=120)
 
 
 class AdjustBatchRequest(BaseModel):
-    facility_id: str = Field(min_length=1, max_length=40)
-    medicine_id: str = Field(min_length=1, max_length=40)
-    lot_number: str = Field(min_length=1, max_length=64)
+    facility_id: EntityId
+    medicine_id: EntityId
+    lot_number: str = Field(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9._-]+$")
     quantity: float = Field(ge=0, le=1_000_000, allow_inf_nan=False)
     days_until_expiry: int = Field(ge=1, le=730)
 
 
 class LogConsumptionRequest(BaseModel):
-    facility_id: str = Field(min_length=1, max_length=40)
-    medicine_id: str = Field(min_length=1, max_length=40)
+    facility_id: EntityId
+    medicine_id: EntityId
     units_consumed: float = Field(gt=0, le=100_000, allow_inf_nan=False)
 
 
@@ -225,5 +227,5 @@ class CopilotQueryRequest(BaseModel):
 
 
 class ConfigureAIRequest(BaseModel):
-    api_key: str = Field(min_length=10, max_length=256)
-    model: Optional[str] = Field(default="qwen/qwen3.8-27b", min_length=3, max_length=64)
+    api_key: str = Field(min_length=10, max_length=256, pattern=r"^(gsk_|sk-or-|sk-|AIza|AQ\.)[A-Za-z0-9._-]{6,245}$")
+    model: Optional[str] = Field(default="qwen/qwen3.8-27b", min_length=3, max_length=64, pattern=r"^[A-Za-z0-9._:/-]+$")

@@ -319,15 +319,18 @@ export const PredictionsView: React.FC<PredictionsViewProps> = ({ data, onNaviga
 
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse text-xs">
+            <caption className="sr-only">
+              FEFO Batch Expiry Intelligence and Wastage Forecast across regional healthcare facilities
+            </caption>
             <thead>
               <tr className="border-b border-slate-800 text-[11px] uppercase tracking-wider text-slate-400">
-                <th className="py-2.5 pr-3">Batch / Facility</th>
-                <th className="py-2.5 px-3">Medicine</th>
-                <th className="py-2.5 px-3 text-right">Batch Qty</th>
-                <th className="py-2.5 px-3 text-right">Expires In</th>
-                <th className="py-2.5 px-3 text-right">Burn Rate</th>
-                <th className="py-2.5 px-3 text-right">Unconsumed Waste Risk</th>
-                <th className="py-2.5 pl-3">AI Recommended Action</th>
+                <th scope="col" className="py-2.5 pr-3">Batch / Facility</th>
+                <th scope="col" className="py-2.5 px-3">Medicine</th>
+                <th scope="col" className="py-2.5 px-3 text-right">Batch Qty</th>
+                <th scope="col" className="py-2.5 px-3 text-right">Expires In</th>
+                <th scope="col" className="py-2.5 px-3 text-right">Burn Rate</th>
+                <th scope="col" className="py-2.5 px-3 text-right">Unconsumed Waste Risk</th>
+                <th scope="col" className="py-2.5 pl-3">AI Recommended Action</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/70">

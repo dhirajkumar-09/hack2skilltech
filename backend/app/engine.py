@@ -387,36 +387,228 @@ def compute_expiry_intelligence(
     return alerts
 
 
+@dataclass
+class _DonorCandidate:
+    donor: CellAnalysis
+    donor_fac: Facility
+    route: RouteConstraint
+    chosen_batches: list[tuple[InventoryBatch, int, int]]
+    qty_packed: int
+    total_expiry_saved: int
+    days_after: float
+    transfer_cost: float
+    value_saved: float
+    score: float
+
+
+def _pack_donor_batches(
+    donor_batches: list[InventoryBatch],
+    batch_available: dict[str, float],
+    batch_waste_map: dict[str, float],
+    recip: CellAnalysis,
+    transit_days: float,
+    remaining_to_fill: int,
+) -> tuple[list[tuple[InventoryBatch, int, int]], int, int]:
+    """Select donor batches in FEFO order up to recipient capacity before each batch expires."""
+    chosen_batches: list[tuple[InventoryBatch, int, int]] = []
+    qty_packed = 0
+    total_expiry_saved = 0
+    recip_consume_cap_days = 0.0
+    recip_burn = max(0.2, recip.avg_daily_demand)
+    recip_existing_days = recip.usable_stock / recip_burn
+
+    for batch in donor_batches:
+        if qty_packed >= remaining_to_fill:
+            break
+        avail_in_b = batch_available.get(batch.id, 0.0)
+        if avail_in_b <= 0 or (batch.days_until_expiry - transit_days) < 4.0:
+            continue
+
+        take_cap = min(int(avail_in_b), remaining_to_fill - qty_packed)
+        if batch.days_until_expiry <= 35:
+            window_for_batch = max(0.0, batch.days_until_expiry - recip_existing_days - recip_consume_cap_days)
+            take = min(take_cap, max(0, int(window_for_batch * recip.avg_daily_demand)))
+            if take <= 0:
+                continue
+            saved_here = min(take, int(round(batch_waste_map.get(batch.id, 0.0))))
+        else:
+            take = take_cap
+            saved_here = 0
+
+        if take > 0:
+            chosen_batches.append((batch, take, saved_here))
+            qty_packed += take
+            total_expiry_saved += saved_here
+            recip_consume_cap_days += take / recip_burn
+
+    return chosen_batches, qty_packed, total_expiry_saved
+
+
+def _evaluate_donor_candidate(
+    med: Medicine,
+    donor: CellAnalysis,
+    donor_fac: Facility,
+    recip: CellAnalysis,
+    recip_fac: Facility,
+    route: RouteConstraint,
+    donor_batches: list[InventoryBatch],
+    batch_available: dict[str, float],
+    batch_waste_map: dict[str, float],
+    desired_units: int,
+    enforce_cold_chain: bool,
+) -> tuple[float, _DonorCandidate | None, dict[str, object] | None]:
+    """Evaluate a single donor->recipient route pair. Returns (score, candidate, cold_chain_violation_note)."""
+    cold_ok = (not med.cold_chain_required) or (
+        not enforce_cold_chain
+        or (route.cold_chain_capable and donor_fac.cold_chain_storage and recip_fac.cold_chain_storage)
+    )
+    if not cold_ok:
+        note: dict[str, object] = {
+            "medicine_id": med.id,
+            "medicine_name": med.display_name,
+            "from": donor_fac.code,
+            "to": recip_fac.code,
+            "reason": f"Cold-chain violation: {med.display_name} requires 2-8C transit, but route {donor_fac.code} -> {recip_fac.code} is ambient-only.",
+        }
+        return -1e9, None, note
+
+    transit_days = route.transit_hours / 24.0
+    if transit_days >= max(0.5, recip.days_until_stockout):
+        return -1e9, None, None
+
+    donor_total_avail = sum(batch_available.get(b.id, 0.0) for b in donor_batches)
+    excess_pool = max(0.0, donor_total_avail - max(donor.safety_stock, donor.avg_daily_demand * 16.0))
+    if excess_pool < 6:
+        return -1e9, None, None
+
+    target_fill = min(int(excess_pool), desired_units, route.max_units_per_trip)
+    if target_fill >= 15:
+        target_fill = max(10, (target_fill // 5) * 5)
+
+    chosen_batches, qty_packed, total_expiry_saved = _pack_donor_batches(
+        donor_batches, batch_available, batch_waste_map, recip, transit_days, target_fill
+    )
+    if qty_packed < 5:
+        return -1e9, None, None
+
+    days_after = round(
+        (recip.usable_stock + recip.incoming_transfer_units + qty_packed) / max(0.2, recip.avg_daily_demand),
+        1,
+    )
+    urgency_bonus = max(0.0, (12.0 - recip.days_until_stockout)) * 120.0
+    waste_value_saved = total_expiry_saved * med.unit_cost
+    emergency_avoided = qty_packed * med.unit_cost * med.emergency_surcharge_pct
+    transfer_cost = round(route.transfer_cost_base + qty_packed * route.cost_per_unit, 2)
+    value_saved = round(waste_value_saved + emergency_avoided - transfer_cost, 2)
+    score = urgency_bonus + waste_value_saved * 0.6 - route.distance_km * 0.6 - transfer_cost * 0.15
+
+    return score, _DonorCandidate(
+        donor=donor,
+        donor_fac=donor_fac,
+        route=route,
+        chosen_batches=chosen_batches,
+        qty_packed=qty_packed,
+        total_expiry_saved=total_expiry_saved,
+        days_after=days_after,
+        transfer_cost=transfer_cost,
+        value_saved=value_saved,
+        score=score,
+    ), None
+
+
+def _build_transfer_record(
+    prop_seq: int,
+    med: Medicine,
+    recip: CellAnalysis,
+    recip_fac: Facility,
+    candidate: _DonorCandidate,
+    current_day: int,
+) -> TransferRecord:
+    """Build a structured, explainable TransferRecord from a winning donor candidate."""
+    donor = candidate.donor
+    donor_fac = candidate.donor_fac
+    route = candidate.route
+    chosen_batches = candidate.chosen_batches
+    qty_packed = candidate.qty_packed
+    total_expiry_saved = candidate.total_expiry_saved
+    days_after = candidate.days_after
+    transfer_cost = candidate.transfer_cost
+    value_saved = candidate.value_saved
+    score = candidate.score
+
+    primary_batch = chosen_batches[0][0]
+    lot_summary = (
+        primary_batch.lot_number
+        if len(chosen_batches) == 1
+        else f"{primary_batch.lot_number} (+{len(chosen_batches) - 1} FEFO lot)"
+    )
+    donor_days_after = round((donor.usable_stock - qty_packed) / max(0.2, donor.avg_daily_demand), 1)
+    confidence = round(
+        min(98.5, 84.0 + (10.0 - min(10.0, recip.days_until_stockout)) * 1.1 + (3.0 if total_expiry_saved > 0 else 0.0)),
+        1,
+    )
+    causal_factors = [
+        f"{recip_fac.code} holds {int(round(recip.usable_stock))} {med.unit_label} of {med.display_name} against {recip.avg_daily_demand}/day demand ({recip.trend_pct_7d:+.1f}% 7d trend), projecting stockout in {recip.days_until_stockout:.1f} days.",
+        f"{donor_fac.code} holds {int(round(donor.usable_stock))} {med.unit_label} ({round(donor.usable_stock / max(0.2, donor.avg_daily_demand), 1)} days coverage), preserving {donor_days_after} days post-transfer.",
+    ]
+    if total_expiry_saved > 0:
+        causal_factors.append(
+            f"FEFO routing rescues {total_expiry_saved} units in expiring lot {primary_batch.lot_number} (expires in {primary_batch.days_until_expiry} days), preventing ${round(total_expiry_saved * med.unit_cost, 2):,.0f} wastage."
+        )
+    causal_factors.append(
+        f"Route {donor_fac.code} -> {recip_fac.code} is {route.distance_km:.0f} km ({route.transit_hours:.1f}h transit), arriving well before {recip.days_until_stockout:.1f}-day stockout window."
+    )
+    explanation = (
+        f"Transfer {qty_packed} {med.unit_label} of {med.display_name} from {donor_fac.code} to {recip_fac.code}. "
+        f"This extends {recip_fac.code} coverage from {recip.days_until_stockout:.1f} to {days_after:.1f} days"
+        + (f" and prevents {total_expiry_saved} units of expiry wastage." if total_expiry_saved > 0 else ".")
+    )
+    constraint_checks: list[dict[str, object]] = [
+        {"name": "Transit Lead Time", "passed": True, "detail": f"{route.transit_hours:.1f}h transit < {recip.days_until_stockout:.1f}d stockout window"},
+        {"name": "Cold-Chain Protocol", "passed": True, "detail": "2-8C Refrigerated Courier Verified" if med.cold_chain_required else "Ambient Transport Compliant"},
+        {"name": "Donor Safety Buffer", "passed": True, "detail": f"{donor_fac.code} retains {donor_days_after:.1f}d supply post-transfer"},
+        {"name": "Arrival Shelf-Life", "passed": True, "detail": f"Earliest lot has {primary_batch.days_until_expiry}d remaining (consumed before expiry)"},
+    ]
+    return TransferRecord(
+        id=f"TRF-PROP-{prop_seq:03d}",
+        medicine_id=med.id,
+        from_facility_id=donor_fac.id,
+        to_facility_id=recip_fac.id,
+        batch_id=primary_batch.id,
+        lot_number=lot_summary,
+        quantity=qty_packed,
+        distance_km=route.distance_km,
+        transit_hours=route.transit_hours,
+        cold_chain_verified=med.cold_chain_required and route.cold_chain_capable,
+        estimated_transfer_cost=transfer_cost,
+        recipient_days_before=recip.days_until_stockout,
+        recipient_days_after=days_after,
+        expiry_units_saved=total_expiry_saved,
+        value_saved=max(0.0, value_saved),
+        ai_confidence=confidence,
+        utility_score=round(score, 1),
+        status="proposed",
+        explanation=explanation,
+        causal_factors=causal_factors,
+        constraint_checks=constraint_checks,
+        created_day=current_day,
+    )
+
+
 def compute_redistribution_proposals(
     state: SimulationState,
     analyses: dict[tuple[str, str], CellAnalysis],
 ) -> tuple[list[TransferRecord], list[dict[str, object]]]:
-    """Solve smart multi-constraint redistribution matching donors and at-risk recipients.
-
-    Returns (proposed_transfers, rejected_route_notes).
-    """
+    """Solve smart multi-constraint redistribution matching donors and at-risk recipients."""
     fac_map = {f.id: f for f in state.facilities}
-    med_map = {m.id: m for m in state.medicines}
     route_map = {(r.from_facility_id, r.to_facility_id): r for r in state.routes}
-    expiry_alerts = compute_expiry_intelligence(state, analyses)
-    batch_waste_map = {a["batch_id"]: float(a["projected_waste_units"]) for a in expiry_alerts}
+    batch_waste_map = {a["batch_id"]: float(a["projected_waste_units"]) for a in compute_expiry_intelligence(state, analyses)}
+    rejected_pairs = {(tr.medicine_id, tr.from_facility_id, tr.to_facility_id) for tr in state.transfers if tr.status == "rejected"}
+    active_pairs = {(tr.medicine_id, tr.from_facility_id, tr.to_facility_id) for tr in state.transfers if tr.status in ("approved", "in_transit")}
 
-    # Preserve already approved/in_transit/completed/rejected decisions; regenerate fresh proposals
-    rejected_pairs = {
-        (tr.medicine_id, tr.from_facility_id, tr.to_facility_id)
-        for tr in state.transfers
-        if tr.status == "rejected"
-    }
-    active_transfer_pairs = {
-        (tr.medicine_id, tr.from_facility_id, tr.to_facility_id)
-        for tr in state.transfers
-        if tr.status in ("approved", "in_transit")
-    }
-
-    # Track remaining transferable units per batch across proposals
     batch_available: dict[str, float] = {b.id: float(b.quantity) for b in state.batches if b.quantity > 0}
     batches_by_cell: dict[tuple[str, str], list[InventoryBatch]] = {}
-    for b in state.batches:
+    for b in sorted(state.batches, key=lambda x: x.days_until_expiry):
         if b.quantity > 0 and b.days_until_expiry > 0:
             batches_by_cell.setdefault((b.facility_id, b.medicine_id), []).append(b)
 
@@ -425,244 +617,53 @@ def compute_redistribution_proposals(
     prop_seq = 1
 
     for med in state.medicines:
-        # Find recipients at risk (<= 9 days until stockout, or < safety stock and <= 12d)
-        recipients = [
-            analyses[(f.id, med.id)]
-            for f in state.facilities
-            if (
-                analyses[(f.id, med.id)].days_until_stockout <= 9.0
-                or analyses[(f.id, med.id)].usable_stock < analyses[(f.id, med.id)].safety_stock
-            )
-        ]
-        recipients.sort(key=lambda c: c.days_until_stockout)
-
-        # Find candidate donors with surplus OR expiring waste risk
+        recipients = sorted(
+            [
+                analyses[(f.id, med.id)]
+                for f in state.facilities
+                if analyses[(f.id, med.id)].days_until_stockout <= 9.0 or analyses[(f.id, med.id)].usable_stock < analyses[(f.id, med.id)].safety_stock
+            ],
+            key=lambda c: c.days_until_stockout,
+        )
         donors = [
             analyses[(f.id, med.id)]
             for f in state.facilities
-            if analyses[(f.id, med.id)].days_until_stockout >= 18.0
-            or analyses[(f.id, med.id)].projected_waste_units >= 4.0
+            if analyses[(f.id, med.id)].days_until_stockout >= 18.0 or analyses[(f.id, med.id)].projected_waste_units >= 4.0
         ]
 
         for recip in recipients:
             recip_fac = fac_map[recip.facility_id]
-            # Target coverage to restore recipient safely to 30+ days + safety stock
             desired_units = max(10, round(recip.avg_daily_demand * 32.0 + recip.safety_stock - recip.usable_stock - recip.incoming_transfer_units))
             if desired_units <= 4:
                 continue
 
-            best_candidate = None
+            best_candidate: _DonorCandidate | None = None
             best_score = -1e9
-
             for donor in donors:
                 if donor.facility_id == recip.facility_id:
                     continue
-                if (med.id, donor.facility_id, recip.facility_id) in rejected_pairs:
+                pair_key = (med.id, donor.facility_id, recip.facility_id)
+                if pair_key in rejected_pairs or pair_key in active_pairs:
                     continue
-                if (med.id, donor.facility_id, recip.facility_id) in active_transfer_pairs:
-                    continue
-
-                donor_fac = fac_map[donor.facility_id]
                 route = route_map.get((donor.facility_id, recip.facility_id))
                 if not route:
                     continue
 
-                transit_days = route.transit_hours / 24.0
-                donor_batches = sorted(batches_by_cell.get((donor.facility_id, med.id), []), key=lambda b: b.days_until_expiry)
-
-                # Calculate donor safe transferable pool (keeping at least 14d coverage + safety, OR rescuing expiring stock)
-                donor_total_avail = sum(batch_available.get(b.id, 0.0) for b in donor_batches)
-                donor_min_keep = max(donor.safety_stock, donor.avg_daily_demand * 16.0)
-                excess_pool = max(0.0, donor_total_avail - donor_min_keep)
-
-                # Constraint checks
-                cold_ok = (not med.cold_chain_required) or (
-                    not state.settings.enforce_cold_chain
-                    or (route.cold_chain_capable and donor_fac.cold_chain_storage and recip_fac.cold_chain_storage)
+                score, cand, note = _evaluate_donor_candidate(
+                    med, donor, fac_map[donor.facility_id], recip, recip_fac, route,
+                    batches_by_cell.get((donor.facility_id, med.id), []),
+                    batch_available, batch_waste_map, desired_units, state.settings.enforce_cold_chain,
                 )
-                transit_ok = transit_days < max(0.5, recip.days_until_stockout)
-
-                if not cold_ok:
-                    constraint_notes.append(
-                        {
-                            "medicine_id": med.id,
-                            "medicine_name": med.display_name,
-                            "from": donor_fac.code,
-                            "to": recip_fac.code,
-                            "reason": f"Cold-chain violation: {med.display_name} requires 2-8C transit, but route {donor_fac.code} -> {recip_fac.code} is ambient-only.",
-                        }
-                    )
-                    continue
-                if not transit_ok or excess_pool < 6:
-                    continue
-
-                # Determine optimal batch & transfer qty (prioritizing near-expiry batch up to what recipient can consume)
-                chosen_batches: list[tuple[InventoryBatch, int, int]] = []  # (batch, qty, expiry_saved)
-                remaining_to_fill = min(int(excess_pool), desired_units, route.max_units_per_trip)
-                # Cap clean round step for usability (prefer multiples of 5 when >= 15)
-                if remaining_to_fill >= 15:
-                    remaining_to_fill = max(10, (remaining_to_fill // 5) * 5)
-
-                qty_packed = 0
-                total_expiry_saved = 0
-                recip_consume_cap_days = 0.0
-
-                for b in donor_batches:
-                    if qty_packed >= remaining_to_fill:
-                        break
-                    avail_in_b = batch_available.get(b.id, 0.0)
-                    if avail_in_b <= 0:
-                        continue
-                    remaining_life_on_arrival = b.days_until_expiry - transit_days
-                    if remaining_life_on_arrival < 4.0:
-                        continue
-
-                    # Maximum recipient can consume from this batch before its expiry (after existing recipient stock)
-                    recip_existing_days = recip.usable_stock / max(0.2, recip.avg_daily_demand)
-                    window_for_batch = max(0.0, b.days_until_expiry - recip_existing_days - recip_consume_cap_days)
-                    max_consumable_by_recip = int(window_for_batch * recip.avg_daily_demand)
-                    take_cap = min(int(avail_in_b), remaining_to_fill - qty_packed)
-
-                    # If near expiry (<= 35d), leave donor enough to consume what's left or cap to recipient consumption
-                    waste_in_b = batch_waste_map.get(b.id, 0.0)
-                    if b.days_until_expiry <= 35:
-                        take = min(take_cap, max(0, max_consumable_by_recip))
-                        if take <= 0:
-                            continue
-                        saved_here = min(take, int(round(waste_in_b)))
-                    else:
-                        take = take_cap
-                        saved_here = 0
-
-                    if take > 0:
-                        chosen_batches.append((b, take, saved_here))
-                        qty_packed += take
-                        total_expiry_saved += saved_here
-                        recip_consume_cap_days += take / max(0.2, recip.avg_daily_demand)
-
-                if qty_packed < 5:
-                    continue
-
-                # Score utility: urgency relief + expiry waste value saved - logistics cost
-                days_after = round(
-                    (recip.usable_stock + recip.incoming_transfer_units + qty_packed) / max(0.2, recip.avg_daily_demand),
-                    1,
-                )
-                urgency_bonus = max(0.0, (12.0 - recip.days_until_stockout)) * 120.0
-                waste_value_saved = total_expiry_saved * med.unit_cost
-                emergency_avoided_cost = qty_packed * med.unit_cost * med.emergency_surcharge_pct
-                transfer_cost = round(route.transfer_cost_base + qty_packed * route.cost_per_unit, 2)
-                value_saved = round(waste_value_saved + emergency_avoided_cost - transfer_cost, 2)
-                score = urgency_bonus + waste_value_saved * 0.6 - route.distance_km * 0.6 - transfer_cost * 0.15
-
-                if score > best_score:
+                if note:
+                    constraint_notes.append(note)
+                if cand and score > best_score:
                     best_score = score
-                    best_candidate = (
-                        donor,
-                        donor_fac,
-                        route,
-                        chosen_batches,
-                        qty_packed,
-                        total_expiry_saved,
-                        days_after,
-                        transfer_cost,
-                        value_saved,
-                    )
+                    best_candidate = cand
 
             if best_candidate is not None:
-                (
-                    donor,
-                    donor_fac,
-                    route,
-                    chosen_batches,
-                    qty_packed,
-                    total_expiry_saved,
-                    days_after,
-                    transfer_cost,
-                    value_saved,
-                ) = best_candidate
-
-                # Reserve allocated batch units
-                for b, take, _ in chosen_batches:
+                for b, take, _ in best_candidate.chosen_batches:
                     batch_available[b.id] = max(0.0, batch_available.get(b.id, 0.0) - take)
-
-                primary_batch = chosen_batches[0][0]
-                lot_summary = (
-                    primary_batch.lot_number
-                    if len(chosen_batches) == 1
-                    else f"{primary_batch.lot_number} (+{len(chosen_batches)-1} FEFO lot)"
-                )
-
-                donor_days_after = round((donor.usable_stock - qty_packed) / max(0.2, donor.avg_daily_demand), 1)
-                confidence = round(min(98.5, 84.0 + (10.0 - min(10.0, recip.days_until_stockout)) * 1.1 + (3.0 if total_expiry_saved > 0 else 0.0)), 1)
-
-                causal_factors = [
-                    f"{recip_fac.code} holds {int(round(recip.usable_stock))} {med.unit_label} of {med.display_name} against {recip.avg_daily_demand}/day demand ({recip.trend_pct_7d:+.1f}% 7d trend), projecting stockout in {recip.days_until_stockout:.1f} days.",
-                    f"{donor_fac.code} holds {int(round(donor.usable_stock))} {med.unit_label} ({round(donor.usable_stock / max(0.2, donor.avg_daily_demand), 1)} days coverage), preserving {donor_days_after} days post-transfer.",
-                ]
-                if total_expiry_saved > 0:
-                    causal_factors.append(
-                        f"FEFO routing rescues {total_expiry_saved} units in expiring lot {primary_batch.lot_number} (expires in {primary_batch.days_until_expiry} days), preventing ${round(total_expiry_saved * med.unit_cost, 2):,.0f} wastage."
-                    )
-                causal_factors.append(
-                    f"Route {donor_fac.code} -> {recip_fac.code} is {route.distance_km:.0f} km ({route.transit_hours:.1f}h transit), arriving well before {recip.days_until_stockout:.1f}-day stockout window."
-                )
-
-                explanation = (
-                    f"Transfer {qty_packed} {med.unit_label} of {med.display_name} from {donor_fac.code} to {recip_fac.code}. "
-                    f"This extends {recip_fac.code} coverage from {recip.days_until_stockout:.1f} to {days_after:.1f} days"
-                    + (f" and prevents {total_expiry_saved} units of expiry wastage." if total_expiry_saved > 0 else ".")
-                )
-
-                constraint_checks = [
-                    {
-                        "name": "Transit Lead Time",
-                        "passed": True,
-                        "detail": f"{route.transit_hours:.1f}h transit < {recip.days_until_stockout:.1f}d stockout window",
-                    },
-                    {
-                        "name": "Cold-Chain Protocol",
-                        "passed": True,
-                        "detail": "2-8C Refrigerated Courier Verified" if med.cold_chain_required else "Ambient Transport Compliant",
-                    },
-                    {
-                        "name": "Donor Safety Buffer",
-                        "passed": True,
-                        "detail": f"{donor_fac.code} retains {donor_days_after:.1f}d supply post-transfer",
-                    },
-                    {
-                        "name": "Arrival Shelf-Life",
-                        "passed": True,
-                        "detail": f"Earliest lot has {primary_batch.days_until_expiry}d remaining (consumed before expiry)",
-                    },
-                ]
-
-                proposals.append(
-                    TransferRecord(
-                        id=f"TRF-PROP-{prop_seq:03d}",
-                        medicine_id=med.id,
-                        from_facility_id=donor_fac.id,
-                        to_facility_id=recip_fac.id,
-                        batch_id=primary_batch.id,
-                        lot_number=lot_summary,
-                        quantity=qty_packed,
-                        distance_km=route.distance_km,
-                        transit_hours=route.transit_hours,
-                        cold_chain_verified=med.cold_chain_required and route.cold_chain_capable,
-                        estimated_transfer_cost=transfer_cost,
-                        recipient_days_before=recip.days_until_stockout,
-                        recipient_days_after=days_after,
-                        expiry_units_saved=total_expiry_saved,
-                        value_saved=max(0.0, value_saved),
-                        ai_confidence=confidence,
-                        utility_score=round(best_score, 1),
-                        status="proposed",
-                        explanation=explanation,
-                        causal_factors=causal_factors,
-                        constraint_checks=constraint_checks,
-                        created_day=state.current_day,
-                    )
-                )
+                proposals.append(_build_transfer_record(prop_seq, med, recip, recip_fac, best_candidate, state.current_day))
                 prop_seq += 1
 
     proposals.sort(key=lambda p: -p.utility_score)
@@ -925,6 +926,192 @@ def build_ai_recommendations(
     return cards
 
 
+def _match_copilot_entities(
+    q: str,
+    state: SimulationState,
+    fac_map: dict[str, Facility],
+    med_map: dict[str, Medicine],
+) -> tuple[Medicine | None, Facility | None]:
+    """Identify medicine and facility entities from full names or shorthand tokens."""
+    matched_med = next(
+        (m for m in state.medicines if m.display_name.lower() in q or m.generic_name.lower() in q or m.id.lower() in q),
+        None,
+    )
+    if not matched_med:
+        for letter in ("x", "y", "z"):
+            if re.search(rf"\bmed(?:icine)?\s*{letter}\b", q):
+                matched_med = med_map.get(f"MED-{letter.upper()}")
+                break
+
+    matched_fac = next(
+        (f for f in state.facilities if f.code.lower() in q or f.name.lower() in q or f.id.lower() in q),
+        None,
+    )
+    if not matched_fac:
+        for letter in ("a", "b", "c", "d", "e"):
+            if re.search(rf"\bfac(?:ility)?\s*{letter}\b", q):
+                matched_fac = fac_map.get(f"FAC-{letter.upper()}")
+                break
+    return matched_med, matched_fac
+
+
+def _answer_cell_query(
+    med: Medicine,
+    fac: Facility,
+    cell: CellAnalysis,
+    proposals: list[TransferRecord],
+    po_recs: list[PurchaseOrderRecord],
+) -> dict[str, object]:
+    rel_trf = [
+        p for p in proposals if p.medicine_id == med.id and (p.to_facility_id == fac.id or p.from_facility_id == fac.id)
+    ]
+    rel_po = [p for p in po_recs if p.medicine_id == med.id]
+    answer = (
+        f"**{med.display_name} ({med.generic_name}) at {fac.code} — {fac.name}:**\n"
+        f"- **Current Usable Stock:** {cell.usable_stock:.0f} {med.unit_label} (Safety Stock: {cell.safety_stock:.0f})\n"
+        f"- **Predicted Demand:** {cell.avg_daily_demand:.2f}/day ({cell.trend_pct_7d:+.1f}% 7-day trend)\n"
+        f"- **Days Until Stockout:** **{cell.days_until_stockout:.1f} days** (Risk: `{cell.risk_level.upper()}`)\n"
+        f"- **Projected 30-Day Expiry Waste:** {cell.projected_waste_units:.0f} units (${cell.waste_financial_risk:,.2f})\n"
+    )
+    if rel_trf:
+        answer += f"\n**Recommended Redistribution:** {rel_trf[0].explanation}"
+    elif rel_po:
+        answer += f"\n**Recommended Procurement:** {rel_po[0].explanation}"
+    return {
+        "answer": answer,
+        "highlights": [f"Risk: {cell.risk_level.upper()}", f"DoS: {cell.days_until_stockout:.1f}d", f"Stock: {cell.usable_stock:.0f}"],
+        "suggested_route": "/predictions",
+    }
+
+
+def _answer_medicine_query(
+    med: Medicine,
+    state: SimulationState,
+    analyses: dict[tuple[str, str], CellAnalysis],
+    fac_map: dict[str, Facility],
+    proposals: list[TransferRecord],
+    po_recs: list[PurchaseOrderRecord],
+) -> dict[str, object]:
+    cells = sorted([analyses[(f.id, med.id)] for f in state.facilities], key=lambda c: c.days_until_stockout)
+    lines = [
+        f"- **{fac_map[c.facility_id].code}**: {c.usable_stock:.0f} {med.unit_label} "
+        f"({c.avg_daily_demand:.2f}/day · **{c.days_until_stockout:.1f}d** · `{c.risk_level.upper()}`"
+        + (f" · {c.projected_waste_units:.0f}u exp risk)" if c.projected_waste_units > 1 else ")")
+        for c in cells
+    ]
+    rel_trf = [p for p in proposals if p.medicine_id == med.id]
+    rel_po = [p for p in po_recs if p.medicine_id == med.id]
+    extra = (f"\n**Recommended Transfer:** {rel_trf[0].explanation}" if rel_trf else "") + (
+        f"\n**Recommended Procurement:** {rel_po[0].explanation}" if rel_po else ""
+    )
+    return {
+        "answer": f"**{med.display_name} ({med.generic_name}) — Regional Stock Breakdown:**\n" + "\n".join(lines) + extra,
+        "highlights": [
+            f"Lowest: {fac_map[cells[0].facility_id].code} ({cells[0].days_until_stockout:.1f}d)",
+            f"Total: {sum(c.usable_stock for c in cells):.0f} {med.unit_label}",
+        ],
+        "suggested_route": "/inventory",
+    }
+
+
+def _answer_facility_query(
+    fac: Facility,
+    state: SimulationState,
+    analyses: dict[tuple[str, str], CellAnalysis],
+    med_map: dict[str, Medicine],
+    proposals: list[TransferRecord],
+    expiry_alerts: list[dict[str, object]],
+) -> dict[str, object]:
+    f_cells = sorted([analyses[(fac.id, m.id)] for m in state.medicines], key=lambda c: c.days_until_stockout)
+    at_risk_here = [c for c in f_cells if c.days_until_stockout <= 10.0]
+    exp_here = [a for a in expiry_alerts if a["facility_id"] == fac.id and float(a["projected_waste_units"]) > 0]
+    in_trf = [p for p in proposals if p.to_facility_id == fac.id]
+    out_trf = [p for p in proposals if p.from_facility_id == fac.id]
+    lines = [
+        f"- **{med_map[c.medicine_id].display_name}**: {c.usable_stock:.0f} {med_map[c.medicine_id].unit_label} "
+        f"(**{c.days_until_stockout:.1f}d** · `{c.risk_level.upper()}`)"
+        for c in (at_risk_here[:4] if at_risk_here else f_cells[:3])
+    ]
+    summary_note = (
+        (f"\n**Inbound Rescue:** {in_trf[0].explanation}" if in_trf else "")
+        + (f"\n**Surplus Donor Move:** {out_trf[0].explanation}" if out_trf else "")
+        + (
+            f"\n**Expiry Watch:** {exp_here[0]['projected_waste_units']:.0f}u of {exp_here[0]['medicine_name']} "
+            f"({exp_here[0]['lot_number']}) expires in {exp_here[0]['days_until_expiry']}d."
+            if exp_here
+            else ""
+        )
+    )
+    return {
+        "answer": f"**{fac.code} — {fac.name} ({fac.region}):**\n" + "\n".join(lines) + summary_note,
+        "highlights": [f"{len(at_risk_here)} SKU alerts", f"Lowest: {f_cells[0].days_until_stockout:.1f}d"],
+        "suggested_route": "/inventory",
+    }
+
+
+def _answer_topic_query(
+    q: str,
+    state: SimulationState,
+    analyses: dict[tuple[str, str], CellAnalysis],
+    fac_map: dict[str, Facility],
+    med_map: dict[str, Medicine],
+    proposals: list[TransferRecord],
+    po_recs: list[PurchaseOrderRecord],
+    expiry_alerts: list[dict[str, object]],
+) -> dict[str, object]:
+    if "expir" in q or "waste" in q or "fefo" in q:
+        top_exp = [a for a in expiry_alerts if float(a["projected_waste_units"]) > 0][:4]
+        if not top_exp:
+            return {"answer": "No batches are currently projected to expire unconsumed.", "highlights": ["0 units projected waste"], "suggested_route": "/predictions"}
+        total_waste = sum(float(a["projected_waste_units"]) for a in top_exp)
+        total_val = sum(float(a["waste_value"]) for a in top_exp)
+        lines = [
+            f"- **{a['medicine_name']}** ({a['lot_number']}) at **{a['facility_code']}**: {a['projected_waste_units']:.0f} unconsumed units expire in **{a['days_until_expiry']}d** (${a['waste_value']:,.0f}) — *{a['recommended_action']}*"
+            for a in top_exp
+        ]
+        return {"answer": f"**Expiry Wastage Intelligence:** {total_waste:.0f} units (${total_val:,.0f}) across {len(top_exp)} batches are projected to expire before consumption:\n" + "\n".join(lines), "highlights": [f"{total_waste:.0f} units at risk", f"${total_val:,.0f} salvageable"], "suggested_route": "/predictions"}
+
+    if any(tok in q for tok in ("procure", "order", "buy", "purchase")):
+        if not po_recs:
+            return {"answer": "Regional stock levels are above Reorder Points across all 24 tracked medicines.", "highlights": ["All POs covered"], "suggested_route": "/procurement"}
+        lines = [f"- **{med_map[p.medicine_id].display_name}**: Order **{p.quantity}** units to **{fac_map[p.target_facility_id].code}** (Lead Time: {p.lead_time_days}d, Est. ${p.estimated_cost:,.0f}) — *Urgency: {p.urgency.upper()}*" for p in po_recs[:4]]
+        return {"answer": f"**Intelligent Procurement Plan ({len(po_recs)} active suggestions):**\n" + "\n".join(lines), "highlights": [f"{len(po_recs)} POs recommended", f"Top: {med_map[po_recs[0].medicine_id].display_name}"], "suggested_route": "/procurement"}
+
+    if any(tok in q for tok in ("transfer", "redistrib", "surplus", "cold")):
+        if not proposals:
+            return {"answer": "All critical regional imbalances have already been resolved or dispatched.", "highlights": ["0 pending transfers"], "suggested_route": "/redistribution"}
+        lines = [f"- **{med_map[p.medicine_id].display_name}**: {p.quantity} units **{fac_map[p.from_facility_id].code} -> {fac_map[p.to_facility_id].code}** ({p.transit_hours:.1f}h, boosts coverage {p.recipient_days_before:.1f}d -> {p.recipient_days_after:.1f}d, saves {p.expiry_units_saved} expiring units)" for p in proposals[:4]]
+        return {"answer": f"**Smart Redistribution Matches ({len(proposals)} proposals):**\n" + "\n".join(lines), "highlights": [f"{len(proposals)} active proposals", f"Saves ${sum(p.value_saved for p in proposals):,.0f}"], "suggested_route": "/redistribution"}
+
+    if any(tok in q for tok in ("why", "reason", "cause", "action", "recommend", "kya", "help", "hi", "hello")):
+        top_trf = proposals[0].explanation if proposals else "All facilities are currently balanced."
+        top_po = po_recs[0].explanation if po_recs else "No immediate procurement required."
+        return {
+            "answer": (
+                f"**AI Supply Decision Guidance (Day {state.current_day}):**\n"
+                f"- **Top Priority Action:** {top_trf}\n"
+                f"- **Next Procurement Priority:** {top_po}\n"
+                "- **Ask me specifically** about any medicine (`Medicine X`, `Medicine Y`, `Insulin`), facility (`Facility A`–`Facility E`), `expiry risks`, or `transfer plans`."
+            ),
+            "highlights": [f"{len(proposals)} transfers ready", f"{len(po_recs)} PO plans"],
+            "suggested_route": "/redistribution",
+        }
+
+    at_risk = sorted([c for c in analyses.values() if c.days_until_stockout <= 7.0], key=lambda c: c.days_until_stockout)
+    top_risks = [f"**{med_map[c.medicine_id].display_name}** at **{fac_map[c.facility_id].code}** ({c.days_until_stockout:.1f} days remaining)" for c in at_risk[:3]]
+    return {
+        "answer": (
+            f"**Network Intelligence Summary (Day {state.current_day}):**\n"
+            f"- **Immediate Stockout Risks (<=7d):** {len(at_risk)} facility-SKU alerts ({', '.join(top_risks) if top_risks else 'None'})\n"
+            f"- **Suggested Transfers:** {len(proposals)} optimized inter-facility moves ready for authorization\n"
+            f"- **Procurement Alerts:** {len(po_recs)} replenishment orders recommended factoring in lead times & transfers\n"
+            f"- **Expiry Prevention:** {sum(float(a['projected_waste_units']) for a in expiry_alerts):.0f} units flagged across expiring lots."
+        ),
+        "highlights": [f"{len(at_risk)} stockout risks", f"{len(proposals)} transfers ready", f"{len(po_recs)} PO suggestions"],
+        "suggested_route": "/dashboard",
+    }
+
+
 def answer_copilot_question(
     question: str,
     state: SimulationState,
@@ -937,194 +1124,12 @@ def answer_copilot_question(
     q = question.lower().strip()
     fac_map = {f.id: f for f in state.facilities}
     med_map = {m.id: m for m in state.medicines}
-
-    # Match medicine (full name, generic name, ID, or shorthand like "med x")
-    matched_med = next(
-        (m for m in state.medicines if m.display_name.lower() in q or m.generic_name.lower() in q or m.id.lower() in q),
-        None,
-    )
-    if not matched_med:
-        for letter in ("x", "y", "z"):
-            if re.search(rf"\bmed(?:icine)?\s*{letter}\b", q):
-                matched_med = med_map.get(f"MED-{letter.upper()}")
-                break
-
-    # Match facility (code, name, ID, or shorthand like "fac a")
-    matched_fac = next(
-        (f for f in state.facilities if f.code.lower() in q or f.name.lower() in q or f.id.lower() in q),
-        None,
-    )
-    if not matched_fac:
-        for letter in ("a", "b", "c", "d", "e"):
-            if re.search(rf"\bfac(?:ility)?\s*{letter}\b", q):
-                matched_fac = fac_map.get(f"FAC-{letter.upper()}")
-                break
+    matched_med, matched_fac = _match_copilot_entities(q, state, fac_map, med_map)
 
     if matched_med and matched_fac:
-        cell = analyses[(matched_fac.id, matched_med.id)]
-        rel_trf = [
-            p
-            for p in proposals
-            if p.medicine_id == matched_med.id and (p.to_facility_id == matched_fac.id or p.from_facility_id == matched_fac.id)
-        ]
-        rel_po = [p for p in po_recs if p.medicine_id == matched_med.id]
-        answer = (
-            f"**{matched_med.display_name} ({matched_med.generic_name}) at {matched_fac.code} — {matched_fac.name}:**\n"
-            f"- **Current Usable Stock:** {cell.usable_stock:.0f} {matched_med.unit_label} (Safety Stock: {cell.safety_stock:.0f})\n"
-            f"- **Predicted Demand:** {cell.avg_daily_demand:.2f}/day ({cell.trend_pct_7d:+.1f}% 7-day trend)\n"
-            f"- **Days Until Stockout:** **{cell.days_until_stockout:.1f} days** (Risk: `{cell.risk_level.upper()}`)\n"
-            f"- **Projected 30-Day Expiry Waste:** {cell.projected_waste_units:.0f} units (${cell.waste_financial_risk:,.2f})\n"
-        )
-        if rel_trf:
-            answer += f"\n**Recommended Redistribution:** {rel_trf[0].explanation}"
-        elif rel_po:
-            answer += f"\n**Recommended Procurement:** {rel_po[0].explanation}"
-        return {
-            "answer": answer,
-            "highlights": [f"Risk: {cell.risk_level.upper()}", f"DoS: {cell.days_until_stockout:.1f}d", f"Stock: {cell.usable_stock:.0f}"],
-            "suggested_route": "/predictions",
-        }
-
-    # Single-medicine network breakdown across all 5 facilities
+        return _answer_cell_query(matched_med, matched_fac, analyses[(matched_fac.id, matched_med.id)], proposals, po_recs)
     if matched_med:
-        cells = [analyses[(f.id, matched_med.id)] for f in state.facilities]
-        cells_sorted = sorted(cells, key=lambda c: c.days_until_stockout)
-        lines = [
-            f"- **{fac_map[c.facility_id].code}**: {c.usable_stock:.0f} {matched_med.unit_label} "
-            f"({c.avg_daily_demand:.2f}/day · **{c.days_until_stockout:.1f}d** · `{c.risk_level.upper()}`"
-            + (f" · {c.projected_waste_units:.0f}u exp risk)" if c.projected_waste_units > 1 else ")")
-            for c in cells_sorted
-        ]
-        rel_trf = [p for p in proposals if p.medicine_id == matched_med.id]
-        rel_po = [p for p in po_recs if p.medicine_id == matched_med.id]
-        extra = ""
-        if rel_trf:
-            extra += f"\n**Recommended Transfer:** {rel_trf[0].explanation}"
-        if rel_po:
-            extra += f"\n**Recommended Procurement:** {rel_po[0].explanation}"
-        return {
-            "answer": f"**{matched_med.display_name} ({matched_med.generic_name}) — Regional Stock Breakdown:**\n"
-            + "\n".join(lines)
-            + extra,
-            "highlights": [
-                f"Lowest: {fac_map[cells_sorted[0].facility_id].code} ({cells_sorted[0].days_until_stockout:.1f}d)",
-                f"Total: {sum(c.usable_stock for c in cells):.0f} {matched_med.unit_label}",
-            ],
-            "suggested_route": "/inventory",
-        }
-
-    # Single-facility status breakdown
+        return _answer_medicine_query(matched_med, state, analyses, fac_map, proposals, po_recs)
     if matched_fac:
-        f_cells = sorted([analyses[(matched_fac.id, m.id)] for m in state.medicines], key=lambda c: c.days_until_stockout)
-        at_risk_here = [c for c in f_cells if c.days_until_stockout <= 10.0]
-        exp_here = [a for a in expiry_alerts if a["facility_id"] == matched_fac.id and float(a["projected_waste_units"]) > 0]
-        in_trf = [p for p in proposals if p.to_facility_id == matched_fac.id]
-        out_trf = [p for p in proposals if p.from_facility_id == matched_fac.id]
-        lines = [
-            f"- **{med_map[c.medicine_id].display_name}**: {c.usable_stock:.0f} {med_map[c.medicine_id].unit_label} "
-            f"(**{c.days_until_stockout:.1f}d** · `{c.risk_level.upper()}`)"
-            for c in (at_risk_here[:4] if at_risk_here else f_cells[:3])
-        ]
-        summary_note = ""
-        if in_trf:
-            summary_note += f"\n**Inbound Rescue:** {in_trf[0].explanation}"
-        if out_trf:
-            summary_note += f"\n**Surplus Donor Move:** {out_trf[0].explanation}"
-        if exp_here:
-            summary_note += f"\n**Expiry Watch:** {exp_here[0]['projected_waste_units']:.0f}u of {exp_here[0]['medicine_name']} ({exp_here[0]['lot_number']}) expires in {exp_here[0]['days_until_expiry']}d."
-        return {
-            "answer": f"**{matched_fac.code} — {matched_fac.name} ({matched_fac.region}):**\n"
-            + "\n".join(lines)
-            + summary_note,
-            "highlights": [
-                f"{len(at_risk_here)} SKU alerts",
-                f"Lowest: {f_cells[0].days_until_stockout:.1f}d",
-            ],
-            "suggested_route": "/inventory",
-        }
-
-    if "expir" in q or "waste" in q or "fefo" in q:
-        top_exp = [a for a in expiry_alerts if float(a["projected_waste_units"]) > 0][:4]
-        if not top_exp:
-            return {
-                "answer": "No batches are currently projected to expire unconsumed within the active FEFO forecast horizon.",
-                "highlights": ["0 units projected waste"],
-                "suggested_route": "/predictions",
-            }
-        total_waste = sum(float(a["projected_waste_units"]) for a in top_exp)
-        total_val = sum(float(a["waste_value"]) for a in top_exp)
-        lines = [
-            f"- **{a['medicine_name']}** ({a['lot_number']}) at **{a['facility_code']}**: {a['projected_waste_units']:.0f} unconsumed units expire in **{a['days_until_expiry']}d** (${a['waste_value']:,.0f}) — *{a['recommended_action']}*"
-            for a in top_exp
-        ]
-        return {
-            "answer": f"**Expiry Wastage Intelligence:** {total_waste:.0f} units (${total_val:,.0f}) across {len(top_exp)} batches are projected to expire before consumption:\n" + "\n".join(lines),
-            "highlights": [f"{total_waste:.0f} units at risk", f"${total_val:,.0f} salvageable"],
-            "suggested_route": "/predictions",
-        }
-
-    if "procure" in q or "order" in q or "buy" in q or "purchase" in q:
-        if not po_recs:
-            return {
-                "answer": "Regional stock levels are currently above Reorder Points across all 24 tracked medicines. No new purchase orders are required.",
-                "highlights": ["All POs covered"],
-                "suggested_route": "/procurement",
-            }
-        lines = [
-            f"- **{med_map[p.medicine_id].display_name}**: Order **{p.quantity}** units to **{fac_map[p.target_facility_id].code}** (Lead Time: {p.lead_time_days}d, Est. ${p.estimated_cost:,.0f}) — *Urgency: {p.urgency.upper()}*"
-            for p in po_recs[:4]
-        ]
-        return {
-            "answer": f"**Intelligent Procurement Plan ({len(po_recs)} active suggestions):**\n" + "\n".join(lines),
-            "highlights": [f"{len(po_recs)} POs recommended", f"Top: {med_map[po_recs[0].medicine_id].display_name}"],
-            "suggested_route": "/procurement",
-        }
-
-    if "transfer" in q or "redistrib" in q or "surplus" in q or "cold" in q:
-        if not proposals:
-            return {
-                "answer": "All critical regional imbalances have already been resolved or dispatched.",
-                "highlights": ["0 pending transfers"],
-                "suggested_route": "/redistribution",
-            }
-        lines = [
-            f"- **{med_map[p.medicine_id].display_name}**: {p.quantity} units **{fac_map[p.from_facility_id].code} -> {fac_map[p.to_facility_id].code}** ({p.transit_hours:.1f}h, boosts coverage {p.recipient_days_before:.1f}d -> {p.recipient_days_after:.1f}d, saves {p.expiry_units_saved} expiring units)"
-            for p in proposals[:4]
-        ]
-        return {
-            "answer": f"**Smart Redistribution Matches ({len(proposals)} proposals):**\n" + "\n".join(lines),
-            "highlights": [f"{len(proposals)} active proposals", f"Saves ${sum(p.value_saved for p in proposals):,.0f}"],
-            "suggested_route": "/redistribution",
-        }
-
-    if any(tok in q for tok in ("why", "reason", "cause", "action", "recommend", "kya", "help", "hi", "hello")):
-        top_trf = proposals[0].explanation if proposals else "All facilities are currently balanced."
-        top_po = po_recs[0].explanation if po_recs else "No immediate procurement required."
-        return {
-            "answer": (
-                f"**AI Supply Decision Guidance (Day {state.current_day}):**\n"
-                f"- **Top Priority Action:** {top_trf}\n"
-                f"- **Next Procurement Priority:** {top_po}\n"
-                f"- **Ask me specifically** about any medicine (`Medicine X`, `Medicine Y`, `Insulin`), facility (`Facility A`–`Facility E`), `expiry risks`, or `transfer plans`."
-            ),
-            "highlights": [f"{len(proposals)} transfers ready", f"{len(po_recs)} PO plans"],
-            "suggested_route": "/redistribution",
-        }
-
-    # Default executive network summary grounded in live state
-    at_risk = sorted([c for c in analyses.values() if c.days_until_stockout <= 7.0], key=lambda c: c.days_until_stockout)
-    top_risks = [
-        f"**{med_map[c.medicine_id].display_name}** at **{fac_map[c.facility_id].code}** ({c.days_until_stockout:.1f} days remaining)"
-        for c in at_risk[:3]
-    ]
-    return {
-        "answer": (
-            f"**Network Intelligence Summary (Day {state.current_day}):**\n"
-            f"- **Immediate Stockout Risks (<=7d):** {len(at_risk)} facility-SKU alerts ({', '.join(top_risks) if top_risks else 'None'})\n"
-            f"- **Suggested Transfers:** {len(proposals)} optimized inter-facility moves ready for authorization\n"
-            f"- **Procurement Alerts:** {len(po_recs)} replenishment orders recommended factoring in lead times & transfers\n"
-            f"- **Expiry Prevention:** {sum(float(a['projected_waste_units']) for a in expiry_alerts):.0f} units flagged across expiring lots."
-        ),
-        "highlights": [f"{len(at_risk)} stockout risks", f"{len(proposals)} transfers ready", f"{len(po_recs)} PO suggestions"],
-        "suggested_route": "/dashboard",
-    }
+        return _answer_facility_query(matched_fac, state, analyses, med_map, proposals, expiry_alerts)
+    return _answer_topic_query(q, state, analyses, fac_map, med_map, proposals, po_recs, expiry_alerts)

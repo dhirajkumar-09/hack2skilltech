@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Search,
   Snowflake,
@@ -45,6 +45,40 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
 
   const [consumeModal, setConsumeModal] = useState<{ facId: string; medId: string } | null>(null);
   const [consumeUnits, setConsumeUnits] = useState(3);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+  const batchFacRef = useRef<HTMLSelectElement | null>(null);
+  const consumeFacRef = useRef<HTMLSelectElement | null>(null);
+
+  const batchOpen = Boolean(batchModal);
+  const consumeOpen = Boolean(consumeModal);
+
+  useEffect(() => {
+    if (!batchOpen) return;
+    previousFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    batchFacRef.current?.focus();
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setBatchModal(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      if (previousFocusRef.current?.isConnected) previousFocusRef.current.focus();
+    };
+  }, [batchOpen]);
+
+  useEffect(() => {
+    if (!consumeOpen) return;
+    previousFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    consumeFacRef.current?.focus();
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setConsumeModal(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      if (previousFocusRef.current?.isConnected) previousFocusRef.current.focus();
+    };
+  }, [consumeOpen]);
 
   const filteredRows = useMemo(() => {
     return data.inventory_matrix.filter((row: InventoryRow) => {
@@ -138,15 +172,18 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
       <div className="glass-panel rounded-2xl overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse">
+            <caption className="sr-only">
+              Cross-Facility Digital Inventory and FEFO Batch Coverage Matrix across all 24 essential medicines
+            </caption>
             <thead>
               <tr className="border-b border-slate-800 bg-slate-900/60 text-[11px] uppercase tracking-wider text-slate-400">
-                <th className="py-3 px-4 font-semibold">Medicine / SKU</th>
+                <th scope="col" className="py-3 px-4 font-semibold">Medicine / SKU</th>
                 {data.facilities.map((fac) => (
-                  <th key={fac.id} className="py-3 px-3 font-semibold text-center">
+                  <th key={fac.id} scope="col" className="py-3 px-3 font-semibold text-center">
                     {fac.code}
                   </th>
                 ))}
-                <th className="py-3 px-4 font-semibold text-right">Total</th>
+                <th scope="col" className="py-3 px-4 font-semibold text-right">Total</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/70 text-xs">
@@ -159,18 +196,26 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                       className="hover:bg-slate-900/50 transition cursor-pointer"
                     >
                       <td className="py-3 px-4">
-                        <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          aria-expanded={expanded}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setExpandedMedId(expanded ? '' : row.id);
+                          }}
+                          className="flex items-center gap-2 text-left w-full cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 rounded"
+                        >
                           {expanded ? (
-                            <ChevronDown className="w-4 h-4 text-sky-400 shrink-0" />
+                            <ChevronDown className="w-4 h-4 text-sky-400 shrink-0" aria-hidden="true" />
                           ) : (
-                            <ChevronRight className="w-4 h-4 text-slate-500 shrink-0" />
+                            <ChevronRight className="w-4 h-4 text-slate-500 shrink-0" aria-hidden="true" />
                           )}
                           <div>
                             <div className="font-bold text-white flex items-center gap-1.5">
                               <span>{row.display_name}</span>
                               {row.cold_chain_required && (
                                 <span title="Cold-Chain Required" className="inline-flex">
-                                  <Snowflake className="w-3.5 h-3.5 text-sky-400" />
+                                  <Snowflake className="w-3.5 h-3.5 text-sky-400" aria-label="Cold-chain required" />
                                 </span>
                               )}
                             </div>
@@ -178,7 +223,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                               {row.generic_name} · <span className="font-mono-num text-slate-500">{row.sku}</span>
                             </div>
                           </div>
-                        </div>
+                        </button>
                       </td>
 
                       {data.facilities.map((fac) => {
@@ -302,6 +347,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                   Facility
                 </label>
                 <select
+                  ref={batchFacRef}
                   id="batch-fac"
                   value={batchModal.facId}
                   onChange={(e) => setBatchModal({ ...batchModal, facId: e.target.value })}
@@ -426,6 +472,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                   Facility
                 </label>
                 <select
+                  ref={consumeFacRef}
                   id="consume-fac"
                   value={consumeModal.facId}
                   onChange={(e) => setConsumeModal({ ...consumeModal, facId: e.target.value })}

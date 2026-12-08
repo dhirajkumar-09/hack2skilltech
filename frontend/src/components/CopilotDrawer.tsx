@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { X, Bot, Send, Sparkles, ArrowUpRight } from 'lucide-react';
 import { api } from '../api/client';
 import type { AIStatus, NavTab } from '../types/supply';
+import { tokenizeInlineMarkdown } from '../utils/formatters';
 
 interface CopilotDrawerProps {
   open: boolean;
@@ -29,23 +30,22 @@ const PRESET_PROMPTS = [
 
 function renderSafeInline(line: string): React.ReactNode[] {
   // Pure React tokenizer for **bold** and `code` without dangerouslySetInnerHTML (XSS-safe)
-  const tokens = line.split(/(\*\*.*?\*\*|`.*?`)/g);
-  return tokens.map((part, idx) => {
-    if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+  return tokenizeInlineMarkdown(line).map((token, idx) => {
+    if (token.kind === 'bold') {
       return (
         <strong key={idx} className="text-white font-semibold">
-          {part.slice(2, -2)}
+          {token.value}
         </strong>
       );
     }
-    if (part.startsWith('`') && part.endsWith('`') && part.length > 2) {
+    if (token.kind === 'code') {
       return (
         <code key={idx} className="px-1.5 py-0.5 rounded bg-slate-800 text-sky-300 font-mono-num">
-          {part.slice(1, -1)}
+          {token.value}
         </code>
       );
     }
-    return <React.Fragment key={idx}>{part}</React.Fragment>;
+    return <React.Fragment key={idx}>{token.value}</React.Fragment>;
   });
 }
 
@@ -54,6 +54,12 @@ export const CopilotDrawer: React.FC<CopilotDrawerProps> = ({ open, aiStatus, on
   const [loading, setLoading] = useState(false);
   const messagesContainerRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+  const onCloseRef = useRef(onClose);
+
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
   const [messages, setMessages] = useState<ChatMessage[]>([
     {
       role: 'assistant',
@@ -64,13 +70,19 @@ export const CopilotDrawer: React.FC<CopilotDrawerProps> = ({ open, aiStatus, on
 
   useEffect(() => {
     if (!open) return;
+    previousFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     inputRef.current?.focus();
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') onCloseRef.current();
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, onClose]);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      if (previousFocusRef.current?.isConnected) {
+        previousFocusRef.current.focus();
+      }
+    };
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;

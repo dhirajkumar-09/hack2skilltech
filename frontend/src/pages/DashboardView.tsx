@@ -332,18 +332,21 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse">
+            <caption className="sr-only">
+              Live Cross-Facility Spotlight Stock and Coverage Matrix for Medicine X, Medicine Y, and Medicine Z
+            </caption>
             <thead>
               <tr className="border-b border-slate-800 text-[11px] uppercase tracking-wider text-slate-400">
-                <th className="py-2.5 pr-4 font-semibold">Essential Medicine</th>
+                <th scope="col" className="py-2.5 pr-4 font-semibold">Essential Medicine</th>
                 {data.facilities.map((fac) => (
-                  <th key={fac.id} className="py-2.5 px-3 font-semibold text-center">
+                  <th key={fac.id} scope="col" className="py-2.5 px-3 font-semibold text-center">
                     <div>{fac.code}</div>
                     <div className="text-[10px] font-normal text-slate-400 truncate max-w-[130px] mx-auto">
                       {fac.name}
                     </div>
                   </th>
                 ))}
-                <th className="py-2.5 pl-3 font-semibold text-right">Network Total</th>
+                <th scope="col" className="py-2.5 pl-3 font-semibold text-right">Network Total</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/70 text-xs">

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import threading
 import uuid
 from pathlib import Path
@@ -38,6 +39,7 @@ from app.seed import build_initial_state
 
 
 DATA_PATH = Path(__file__).resolve().parent.parent / "data" / "state.json"
+LOGGER = logging.getLogger("medsupply.store")
 
 
 class SupplyStore:
@@ -53,15 +55,17 @@ class SupplyStore:
             try:
                 raw = json.loads(self._data_path.read_text(encoding="utf-8"))
                 return SimulationState.model_validate(raw)
-            except Exception:
-                pass
+            except (OSError, ValueError) as exc:
+                LOGGER.warning("Corrupt or unreadable state file %s (%s); reinitializing baseline.", self._data_path, type(exc).__name__)
         state = build_initial_state()
         self._persist(state)
         return state
 
     def _persist(self, state: SimulationState) -> None:
         self._data_path.parent.mkdir(parents=True, exist_ok=True)
-        self._data_path.write_text(state.model_dump_json(indent=2), encoding="utf-8")
+        tmp_path = self._data_path.with_suffix(".json.tmp")
+        tmp_path.write_text(state.model_dump_json(indent=2), encoding="utf-8")
+        tmp_path.replace(self._data_path)
 
     def _next_audit(
         self,
@@ -134,6 +138,152 @@ class SupplyStore:
             "ai_cards": ai_cards,
         }
 
+    def _build_forecast_series(
+        self,
+        analyses: dict[tuple[str, str], CellAnalysis],
+        fac_map: dict[str, Any],
+    ) -> dict[str, dict[str, Any]]:
+        forecast_series: dict[str, dict[str, Any]] = {}
+        for med in self._state.medicines:
+            med_cells = [analyses[(f.id, med.id)] for f in self._state.facilities]
+            focus_cell = min(med_cells, key=lambda c: c.days_until_stockout)
+            focus_fac = fac_map[focus_cell.facility_id]
+            forecast_series[med.id] = {
+                "medicine_id": med.id,
+                "display_name": med.display_name,
+                "generic_name": med.generic_name,
+                "focus_facility_id": focus_fac.id,
+                "focus_facility_code": focus_fac.code,
+                "days_until_stockout": focus_cell.days_until_stockout,
+                "risk_level": focus_cell.risk_level,
+                "trajectory_with_action": focus_cell.trajectory_with_action,
+                "trajectory_without_action": focus_cell.trajectory_without_action,
+                "per_facility": {
+                    f.id: {
+                        "facility_code": f.code,
+                        "facility_name": f.name,
+                        "current_stock": analyses[(f.id, med.id)].usable_stock,
+                        "avg_daily_demand": analyses[(f.id, med.id)].avg_daily_demand,
+                        "days_until_stockout": analyses[(f.id, med.id)].days_until_stockout,
+                        "risk_level": analyses[(f.id, med.id)].risk_level,
+                        "trajectory_with_action": analyses[(f.id, med.id)].trajectory_with_action,
+                        "trajectory_without_action": analyses[(f.id, med.id)].trajectory_without_action,
+                    }
+                    for f in self._state.facilities
+                },
+            }
+        return forecast_series
+
+    def _build_facility_nodes(
+        self,
+        analyses: dict[tuple[str, str], CellAnalysis],
+        med_map: dict[str, Medicine],
+    ) -> list[dict[str, Any]]:
+        nodes: list[dict[str, Any]] = []
+        high_days = self._state.settings.stockout_high_days
+        for f in self._state.facilities:
+            f_cells = [analyses[(f.id, m.id)] for m in self._state.medicines]
+            critical_count = sum(1 for c in f_cells if c.days_until_stockout <= high_days)
+            surplus_units = sum(int(round(c.usable_stock)) for c in f_cells if c.days_until_stockout >= 22.0 and c.usable_stock >= 80)
+            total_units = sum(int(round(c.usable_stock)) for c in f_cells)
+            exp_waste = sum(c.projected_waste_units for c in f_cells)
+            worst_cell = min(f_cells, key=lambda c: c.days_until_stockout)
+            max_surplus_cell = max(f_cells, key=lambda c: c.usable_stock)
+            node_status = (
+                "at_risk"
+                if worst_cell.days_until_stockout <= high_days
+                else ("surplus" if surplus_units > 0 or exp_waste >= 5 else "balanced")
+            )
+            nodes.append(
+                {
+                    **f.model_dump(),
+                    "status": node_status,
+                    "total_units": total_units,
+                    "critical_count": critical_count,
+                    "projected_waste_units": round(exp_waste, 1),
+                    "worst_cell": {
+                        "medicine_id": worst_cell.medicine_id,
+                        "medicine_name": med_map[worst_cell.medicine_id].display_name,
+                        "stock": worst_cell.usable_stock,
+                        "days_until_stockout": worst_cell.days_until_stockout,
+                    },
+                    "top_surplus_cell": {
+                        "medicine_id": max_surplus_cell.medicine_id,
+                        "medicine_name": med_map[max_surplus_cell.medicine_id].display_name,
+                        "stock": max_surplus_cell.usable_stock,
+                        "days_until_stockout": max_surplus_cell.days_until_stockout,
+                    },
+                }
+            )
+        return nodes
+
+    def _build_inventory_matrix(self, analyses: dict[tuple[str, str], CellAnalysis]) -> list[dict[str, Any]]:
+        batches_by_cell: dict[tuple[str, str], list[dict[str, Any]]] = {}
+        for b in sorted(self._state.batches, key=lambda x: x.days_until_expiry):
+            if b.quantity > 0:
+                batches_by_cell.setdefault((b.facility_id, b.medicine_id), []).append(b.model_dump())
+
+        matrix: list[dict[str, Any]] = []
+        for m in self._state.medicines:
+            row_facilities: dict[str, dict[str, Any]] = {}
+            for f in self._state.facilities:
+                c = analyses[(f.id, m.id)]
+                row_facilities[f.id] = {
+                    "facility_id": f.id,
+                    "facility_code": f.code,
+                    "stock": c.usable_stock,
+                    "avg_daily_demand": c.avg_daily_demand,
+                    "trend_pct_7d": c.trend_pct_7d,
+                    "safety_stock": c.safety_stock,
+                    "reorder_point": c.reorder_point,
+                    "days_until_stockout": c.days_until_stockout,
+                    "risk_level": c.risk_level,
+                    "expiring_soon_units": c.expiring_soon_units,
+                    "projected_waste_units": c.projected_waste_units,
+                    "earliest_expiry_days": c.earliest_expiry_days,
+                    "incoming_transfer_units": c.incoming_transfer_units,
+                    "incoming_po_units": c.incoming_po_units,
+                    "batches": batches_by_cell.get((f.id, m.id), []),
+                }
+            matrix.append(
+                {
+                    **m.model_dump(),
+                    "total_network_stock": round(sum(row_facilities[f.id]["stock"] for f in self._state.facilities), 1),
+                    "facilities": row_facilities,
+                }
+            )
+        return matrix
+
+    def _build_kpis(
+        self,
+        analyses: dict[tuple[str, str], CellAnalysis],
+        proposals: list[TransferRecord],
+        po_recs: list[PurchaseOrderRecord],
+        expiry_alerts: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        at_risk_cells = [c for c in analyses.values() if c.days_until_stockout <= self._state.settings.stockout_high_days]
+        expiring_batches = [
+            b for b in self._state.batches
+            if b.quantity > 0 and 0 < b.days_until_expiry <= self._state.settings.expiry_warning_days
+        ]
+        active_in_transit = [t for t in self._state.transfers if t.status in ("approved", "in_transit")]
+        return {
+            "total_medicines_tracked": len(self._state.medicines),
+            "total_units_network": int(round(sum(b.quantity for b in self._state.batches if b.quantity > 0))),
+            "at_risk_stockout_count": len({c.medicine_id for c in at_risk_cells}),
+            "at_risk_facility_alerts": len(at_risk_cells),
+            "expiring_soon_count": len(expiring_batches),
+            "projected_waste_units": round(sum(float(a["projected_waste_units"]) for a in expiry_alerts), 1),
+            "waste_financial_risk": round(sum(float(a["waste_value"]) for a in expiry_alerts), 2),
+            "suggested_transfers_count": len(proposals),
+            "suggested_transfer_units": sum(p.quantity for p in proposals),
+            "active_in_transit_count": len(active_in_transit),
+            "recommended_po_count": len(po_recs),
+            "cumulative_stockouts_prevented": self._state.cumulative_stockouts_prevented,
+            "cumulative_expiry_units_saved": self._state.cumulative_expiry_units_saved,
+            "cumulative_cost_savings": round(self._state.cumulative_cost_savings, 2),
+        }
+
     def get_dashboard_payload(self) -> dict[str, Any]:
         with self._lock:
             snap = self._compute_snapshot()
@@ -144,153 +294,18 @@ class SupplyStore:
 
             fac_map = {f.id: f for f in self._state.facilities}
             med_map = {m.id: m for m in self._state.medicines}
-
-            # At risk within stockout_high_days (default 7 days)
-            at_risk_cells = sorted(
-                [c for c in analyses.values() if c.days_until_stockout <= self._state.settings.stockout_high_days],
-                key=lambda c: c.days_until_stockout,
-            )
-            at_risk_meds = {c.medicine_id for c in at_risk_cells}
-            expiring_batches = [
-                b for b in self._state.batches
-                if b.quantity > 0 and 0 < b.days_until_expiry <= self._state.settings.expiry_warning_days
-            ]
-
-            # Build spotlight & selectable trajectories for Predictive Stockout Forecast chart
-            # Default: most urgent facility per medicine (for Medicine X -> FAC-A, Medicine Y -> FAC-B, Medicine Z -> FAC-C/B)
-            forecast_series: dict[str, dict[str, Any]] = {}
-            for med in self._state.medicines:
-                med_cells = [analyses[(f.id, med.id)] for f in self._state.facilities]
-                focus_cell = min(med_cells, key=lambda c: c.days_until_stockout)
-                focus_fac = fac_map[focus_cell.facility_id]
-                forecast_series[med.id] = {
-                    "medicine_id": med.id,
-                    "display_name": med.display_name,
-                    "generic_name": med.generic_name,
-                    "focus_facility_id": focus_fac.id,
-                    "focus_facility_code": focus_fac.code,
-                    "days_until_stockout": focus_cell.days_until_stockout,
-                    "risk_level": focus_cell.risk_level,
-                    "trajectory_with_action": focus_cell.trajectory_with_action,
-                    "trajectory_without_action": focus_cell.trajectory_without_action,
-                    "per_facility": {
-                        f.id: {
-                            "facility_code": f.code,
-                            "facility_name": f.name,
-                            "current_stock": analyses[(f.id, med.id)].usable_stock,
-                            "avg_daily_demand": analyses[(f.id, med.id)].avg_daily_demand,
-                            "days_until_stockout": analyses[(f.id, med.id)].days_until_stockout,
-                            "risk_level": analyses[(f.id, med.id)].risk_level,
-                            "trajectory_with_action": analyses[(f.id, med.id)].trajectory_with_action,
-                            "trajectory_without_action": analyses[(f.id, med.id)].trajectory_without_action,
-                        }
-                        for f in self._state.facilities
-                    },
-                }
-
-            # Facility network overview nodes & arcs
-            facility_nodes = []
-            for f in self._state.facilities:
-                f_cells = [analyses[(f.id, m.id)] for m in self._state.medicines]
-                critical_count = sum(1 for c in f_cells if c.days_until_stockout <= self._state.settings.stockout_high_days)
-                surplus_units = sum(int(round(c.usable_stock)) for c in f_cells if c.days_until_stockout >= 22.0 and c.usable_stock >= 80)
-                total_units = sum(int(round(c.usable_stock)) for c in f_cells)
-                exp_waste = sum(c.projected_waste_units for c in f_cells)
-                worst_cell = min(f_cells, key=lambda c: c.days_until_stockout)
-                max_surplus_cell = max(f_cells, key=lambda c: c.usable_stock)
-                node_status = (
-                    "at_risk"
-                    if worst_cell.days_until_stockout <= self._state.settings.stockout_high_days
-                    else ("surplus" if surplus_units > 0 or exp_waste >= 5 else "balanced")
-                )
-                facility_nodes.append(
-                    {
-                        **f.model_dump(),
-                        "status": node_status,
-                        "total_units": total_units,
-                        "critical_count": critical_count,
-                        "projected_waste_units": round(exp_waste, 1),
-                        "worst_cell": {
-                            "medicine_id": worst_cell.medicine_id,
-                            "medicine_name": med_map[worst_cell.medicine_id].display_name,
-                            "stock": worst_cell.usable_stock,
-                            "days_until_stockout": worst_cell.days_until_stockout,
-                        },
-                        "top_surplus_cell": {
-                            "medicine_id": max_surplus_cell.medicine_id,
-                            "medicine_name": med_map[max_surplus_cell.medicine_id].display_name,
-                            "stock": max_surplus_cell.usable_stock,
-                            "days_until_stockout": max_surplus_cell.days_until_stockout,
-                        },
-                    }
-                )
-
             all_transfers = proposals + [t for t in self._state.transfers if t.status != "proposed"]
-            active_in_transit = [t for t in self._state.transfers if t.status in ("approved", "in_transit")]
-
-            # Network Matrix for spotlight + all medicines
-            inventory_matrix = []
-            for m in self._state.medicines:
-                row_facilities = {}
-                for f in self._state.facilities:
-                    c = analyses[(f.id, m.id)]
-                    cell_batches = [
-                        b.model_dump()
-                        for b in sorted(self._state.batches, key=lambda x: x.days_until_expiry)
-                        if b.facility_id == f.id and b.medicine_id == m.id and b.quantity > 0
-                    ]
-                    row_facilities[f.id] = {
-                        "facility_id": f.id,
-                        "facility_code": f.code,
-                        "stock": c.usable_stock,
-                        "avg_daily_demand": c.avg_daily_demand,
-                        "trend_pct_7d": c.trend_pct_7d,
-                        "safety_stock": c.safety_stock,
-                        "reorder_point": c.reorder_point,
-                        "days_until_stockout": c.days_until_stockout,
-                        "risk_level": c.risk_level,
-                        "expiring_soon_units": c.expiring_soon_units,
-                        "projected_waste_units": c.projected_waste_units,
-                        "earliest_expiry_days": c.earliest_expiry_days,
-                        "incoming_transfer_units": c.incoming_transfer_units,
-                        "incoming_po_units": c.incoming_po_units,
-                        "batches": cell_batches,
-                    }
-                inventory_matrix.append(
-                    {
-                        **m.model_dump(),
-                        "total_network_stock": round(sum(row_facilities[f.id]["stock"] for f in self._state.facilities), 1),
-                        "facilities": row_facilities,
-                    }
-                )
-
-            kpis = {
-                "total_medicines_tracked": len(self._state.medicines),
-                "total_units_network": int(round(sum(b.quantity for b in self._state.batches if b.quantity > 0))),
-                "at_risk_stockout_count": len(at_risk_meds),
-                "at_risk_facility_alerts": len(at_risk_cells),
-                "expiring_soon_count": len(expiring_batches),
-                "projected_waste_units": round(sum(float(a["projected_waste_units"]) for a in expiry_alerts), 1),
-                "waste_financial_risk": round(sum(float(a["waste_value"]) for a in expiry_alerts), 2),
-                "suggested_transfers_count": len(proposals),
-                "suggested_transfer_units": sum(p.quantity for p in proposals),
-                "active_in_transit_count": len(active_in_transit),
-                "recommended_po_count": len(po_recs),
-                "cumulative_stockouts_prevented": self._state.cumulative_stockouts_prevented,
-                "cumulative_expiry_units_saved": self._state.cumulative_expiry_units_saved,
-                "cumulative_cost_savings": round(self._state.cumulative_cost_savings, 2),
-            }
 
             return {
                 "current_day": self._state.current_day,
                 "scenario_name": self._state.scenario_name,
                 "settings": self._state.settings.model_dump(),
-                "kpis": kpis,
-                "facilities": facility_nodes,
+                "kpis": self._build_kpis(analyses, proposals, po_recs, expiry_alerts),
+                "facilities": self._build_facility_nodes(analyses, med_map),
                 "routes": [r.model_dump() for r in self._state.routes],
                 "medicines": [m.model_dump() for m in self._state.medicines],
-                "inventory_matrix": inventory_matrix,
-                "forecast_series": forecast_series,
+                "inventory_matrix": self._build_inventory_matrix(analyses),
+                "forecast_series": self._build_forecast_series(analyses, fac_map),
                 "ai_recommendations": snap["ai_cards"],
                 "expiry_alerts": expiry_alerts,
                 "transfers": [t.model_dump() for t in all_transfers],

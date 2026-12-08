@@ -2,6 +2,7 @@ import React from 'react';
 import { Download, ShieldCheck, DollarSign, Leaf, History } from 'lucide-react';
 import { api } from '../api/client';
 import type { DashboardPayload } from '../types/supply';
+import { formatCsvRow } from '../utils/formatters';
 
 interface ReportsViewProps {
   data: DashboardPayload;
@@ -19,15 +20,9 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ data }) => {
     URL.revokeObjectURL(url);
   };
 
-  const sanitizeCsvCell = (raw: string) => {
-    // Prevent spreadsheet formula injection (=, +, -, @, tab, CR)
-    const safe = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
-    return `"${safe.replace(/"/g, '""')}"`;
-  };
-
   const downloadCsv = () => {
     const header = ['Medicine', 'Generic', 'Facility', 'Stock', 'DailyBurn', 'DaysUntilStockout', 'RiskLevel', 'ProjectedWaste'];
-    const rows: string[][] = [];
+    const rows: (string | number)[][] = [];
     for (const row of data.inventory_matrix) {
       for (const fac of data.facilities) {
         const c = row.facilities[fac.id];
@@ -35,15 +30,15 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ data }) => {
           row.display_name,
           row.generic_name,
           fac.code,
-          String(c.stock),
-          String(c.avg_daily_demand),
-          String(c.days_until_stockout),
+          c.stock,
+          c.avg_daily_demand,
+          c.days_until_stockout,
           c.risk_level,
-          String(c.projected_waste_units),
+          c.projected_waste_units,
         ]);
       }
     }
-    const csv = [header, ...rows].map((r) => r.map(sanitizeCsvCell).join(',')).join('\n');
+    const csv = [header, ...rows].map(formatCsvRow).join('\n');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
