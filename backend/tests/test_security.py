@@ -61,6 +61,32 @@ def test_cors_rejects_untrusted_origin_and_disables_wildcard_credentials() -> No
     assert trusted.headers.get("access-control-allow-credentials") is None
 
 
+def test_cors_preflight_allows_x_admin_token_for_trusted_origin() -> None:
+    preflight = client.options(
+        "/api/ai/configure",
+        headers={
+            "Origin": "http://localhost:5173",
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "Content-Type, X-Admin-Token",
+        },
+    )
+    assert preflight.status_code == 200
+    assert preflight.headers.get("access-control-allow-origin") == "http://localhost:5173"
+    allowed_headers = preflight.headers.get("access-control-allow-headers", "").lower()
+    assert "content-type" in allowed_headers
+    assert "x-admin-token" in allowed_headers
+
+    untrusted_preflight = client.options(
+        "/api/ai/configure",
+        headers={
+            "Origin": "https://evil.example.com",
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "Content-Type, X-Admin-Token",
+        },
+    )
+    assert untrusted_preflight.headers.get("access-control-allow-origin") is None
+
+
 def test_path_traversal_and_unknown_api_routes_blocked() -> None:
     # Unknown API route must 404 instead of falling back to SPA index.html
     res_api = client.get("/api/nonexistent-endpoint")

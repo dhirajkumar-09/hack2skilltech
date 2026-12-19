@@ -62,7 +62,7 @@ app.add_middleware(
     allow_origins=_build_allowed_origins(),
     allow_credentials=False,
     allow_methods=["GET", "POST", "PUT", "OPTIONS"],
-    allow_headers=["Content-Type"],
+    allow_headers=["Content-Type", "X-Admin-Token"],
 )
 
 

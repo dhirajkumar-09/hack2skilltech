@@ -136,11 +136,18 @@ export const api = {
 
   getAIStatus: () => request<AIStatus>('/api/ai/status'),
 
-  configureAI: (apiKey: string, model: string) =>
-    request<AIStatus>('/api/ai/configure', {
+  configureAI: (apiKey: string, model: string, adminToken?: string) => {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    const trimmedToken = adminToken?.trim();
+    if (trimmedToken) {
+      headers['X-Admin-Token'] = trimmedToken;
+    }
+    return request<AIStatus>('/api/ai/configure', {
       method: 'POST',
+      headers,
       body: JSON.stringify({ api_key: apiKey, model }),
-    }),
+    });
+  },
 
   exportReport: () => request<Record<string, unknown>>('/api/reports/export'),
 };

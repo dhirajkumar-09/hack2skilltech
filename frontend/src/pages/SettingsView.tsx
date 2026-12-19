@@ -5,7 +5,7 @@ import type { AIStatus, DashboardPayload, EngineSettings } from '../types/supply
 interface SettingsViewProps {
   data: DashboardPayload;
   aiStatus: AIStatus | null;
-  onConfigureAI: (apiKey: string, model: string) => Promise<void>;
+  onConfigureAI: (apiKey: string, model: string, adminToken?: string) => Promise<void>;
   onRefreshAIStatus: () => Promise<void>;
   onUpdateSettings: (s: EngineSettings) => Promise<void>;
   onApplyScenario: (scenario: 'baseline' | 'flu_surge' | 'supplier_disruption' | 'expiry_crisis') => Promise<void>;
@@ -25,6 +25,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 }) => {
   const [draft, setDraft] = useState<EngineSettings>(data.settings);
   const [apiKeyInput, setApiKeyInput] = useState('');
+  const [adminTokenInput, setAdminTokenInput] = useState('');
   const [modelInput, setModelInput] = useState(
     aiStatus?.model ? aiStatus.model.split(':').pop() || 'qwen/qwen3.8-27b' : 'qwen/qwen3.8-27b'
   );
@@ -127,7 +128,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             if (!apiKeyInput.trim()) return;
             setAiBusy(true);
             try {
-              await onConfigureAI(apiKeyInput.trim(), modelInput);
+              await onConfigureAI(apiKeyInput.trim(), modelInput, adminTokenInput.trim() || undefined);
               setApiKeyInput('');
             } finally {
               setAiBusy(false);
@@ -135,13 +136,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           }}
           className="grid grid-cols-1 md:grid-cols-12 gap-2.5 text-xs"
         >
-          <div className="md:col-span-6">
+          <div className="md:col-span-8">
             <label htmlFor="gemini-api-key-input" className="block text-slate-400 mb-1">
               Update API Key (Groq `gsk_...`, OpenRouter `sk-or-...`, OpenAI `sk-...`, or Gemini `AIza...`)
             </label>
             <input
               id="gemini-api-key-input"
               type="password"
+              autoComplete="off"
               value={apiKeyInput}
               onChange={(e) => {
                 const v = e.target.value;
@@ -156,7 +158,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white font-mono-num"
             />
           </div>
-          <div className="md:col-span-3">
+          <div className="md:col-span-4">
             <label htmlFor="gemini-model-select" className="block text-slate-400 mb-1">
               Preferred Model (Auto-matched)
             </label>
@@ -175,6 +177,20 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <option value="gemini-2.5-flash">gemini-2.5-flash (Gemini)</option>
               <option value="gemini-2.5-pro">gemini-2.5-pro (Gemini)</option>
             </select>
+          </div>
+          <div className="md:col-span-9">
+            <label htmlFor="admin-token-input" className="block text-slate-400 mb-1">
+              Admin Token (optional — required if `MEDSUPPLY_ADMIN_TOKEN` is enabled)
+            </label>
+            <input
+              id="admin-token-input"
+              type="password"
+              autoComplete="off"
+              value={adminTokenInput}
+              onChange={(e) => setAdminTokenInput(e.target.value)}
+              placeholder="Sent via X-Admin-Token header when provided..."
+              className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white font-mono-num"
+            />
           </div>
           <div className="md:col-span-3 flex items-end">
             <button

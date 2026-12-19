@@ -238,14 +238,18 @@ export function App() {
           <SettingsView
             data={data}
             aiStatus={aiStatus}
-            onConfigureAI={async (apiKey, model) => {
-              const status = await api.configureAI(apiKey, model);
-              setAiStatus(status);
-              if (status.connected) {
-                setError(null);
-                showToast(`Live AI connected (${status.model})!`);
-              } else {
-                setError(status.message);
+            onConfigureAI={async (apiKey, model, adminToken) => {
+              try {
+                const status = await api.configureAI(apiKey, model, adminToken);
+                setAiStatus(status);
+                if (status.connected) {
+                  setError(null);
+                  showToast(`Live AI connected (${status.model})!`);
+                } else {
+                  setError(status.message);
+                }
+              } catch (err) {
+                setError(err instanceof Error ? err.message : 'Failed to configure AI');
               }
             }}
             onRefreshAIStatus={async () => {
